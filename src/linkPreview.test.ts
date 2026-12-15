@@ -113,19 +113,45 @@ describe("fetchLinkPreview", () => {
     ).resolves.toBeNull();
   });
 
-  it("serves repeat lookups from the cache without another request", async () => {
+  it("serves repeat lookups from the persisted cache after a module reload", async () => {
+    // The in-memory cache survives between tests in this file, so a plain
+    // second lookup would never exercise the localStorage read path. Reload
+    // the module to prove loadCache() really restores persisted previews.
     const url = "https://example.com/post/6";
     const fetcher = vi.fn(async () => jsonResponse({ title: "Cached" }));
     const first = await fetchLinkPreview(url, fetcher as unknown as typeof fetch);
-    const second = await fetchLinkPreview(
-      url,
-      (async () => {
-        throw new Error("must not be called");
-      }) as unknown as typeof fetch,
-    );
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(second).toEqual(first);
     expect(localStorage.getItem("rtboard.linkPreviews.v1")).toContain(url);
+
+    vi.resetModules();
+    const fresh = await import("./linkPreview");
+    const mustNotBeCalled = vi.fn(async (): Promise<Response> => {
+      throw new Error("must not be called");
+    });
+    const second = await fresh.fetchLinkPreview(
+      url,
+      mustNotBeCalled as unknown as typeof fetch,
+    );
+    expect(mustNotBeCalled).not.toHaveBeenCalled();
+    expect(second).toEqual(first);
+  });
+
+  it("does not persist failures, and retries them after the TTL", async () => {
+    const url = "https://example.com/post/transient";
+    const failing = vi.fn(async (): Promise<Response> => {
+      throw new Error("offline");
+    });
+    await expect(
+      fetchLinkPreview(url, failing as unknown as typeof fetch),
+    ).resolves.toBeNull();
+    // Within the TTL the failure is remembered (no second request)...
+    await expect(
+      fetchLinkPreview(url, failing as unknown as typeof fetch),
+    ).resolves.toBeNull();
+    expect(failing).toHaveBeenCalledTimes(1);
+    // ...but nothing was written to localStorage for it.
+    expect(localStorage.getItem("rtboard.linkPreviews.v1") ?? "").not.toContain(
+      url,
+    );
   });
 
   it("shares one in-flight request between concurrent lookups", async () => {

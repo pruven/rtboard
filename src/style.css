@@ -430,8 +430,7 @@ button svg {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.bookmark-body > a,
-.bookmark > a {
+.bookmark-body > a {
   margin-left: auto;
   font-size: 11px;
   white-space: nowrap;

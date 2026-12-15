@@ -19,17 +19,11 @@ export function BookmarkCard({
   const [imageBroken, setImageBroken] = useState(false);
   const preview = item.preview;
   const image = preview?.image && !imageBroken ? preview.image : undefined;
-  // The page title replaces the hostname the card was created with, but a
-  // custom title the user gave the link always stays on top.
-  const hostTitle = (() => {
-    try {
-      return new URL(item.src || "").hostname.replace(/^www\./, "");
-    } catch {
-      return "";
-    }
-  })();
+  // The page title replaces the automatic hostname label, but a title the
+  // user explicitly gave the link (titleCustom) always stays on top — even
+  // when the custom title happens to equal the hostname.
   const title =
-    preview?.title && item.text === hostTitle ? preview.title : item.text;
+    preview?.title && !item.titleCustom ? preview.title : item.text;
   // Known image dimensions let the card reserve the image's natural aspect
   // ratio (no layout shift, no squashed crop). Wide images cover the frame;
   // tall/portrait ones contain so faces and text are not cut off.

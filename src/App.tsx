@@ -117,7 +117,7 @@ import { subscribeToWorkspaceSaves } from "./tabSync";
 import { exportPng } from "./exportPng";
 import { ImageCropper } from "./ImageCropper";
 import { BookmarkCard } from "./BookmarkCard";
-import { fetchLinkPreview } from "./linkPreview";
+import { fetchLinkPreview, forgetLinkPreviewImage } from "./linkPreview";
 import { CommandPalette } from "./CommandPalette";
 import type { PaletteCommand } from "./CommandPalette";
 import { MAX_MEDIA_BYTES } from "./media";
@@ -343,35 +343,53 @@ export default function App({ initial }: { initial?: Workspace }) {
       false,
     );
   // A preview image that fails to load (dead CDN, hotlink protection) is
-  // forgotten on the item so the card shrinks back to text-only instead of
-  // keeping a tall empty frame on every reload.
+  // forgotten on the item and in the preview cache, so the dead URL is not
+  // resurrected on the next load. The card height only resets when it is
+  // still exactly the height the preview itself grew it to — a height the
+  // user (or an imported board) chose is left alone.
   const handlePreviewImageError = (id: string) => {
     const currentItem = current.current.items.find((i) => i.id === id);
     if (!currentItem?.preview?.image) return;
+    if (currentItem.src) forgetLinkPreviewImage(currentItem.src);
+    const stripped = {
+      ...currentItem.preview,
+      image: undefined,
+      imageWidth: undefined,
+      imageHeight: undefined,
+    };
+    const hasText = Boolean(stripped.title || stripped.description);
     patch(id, {
-      preview: {
-        ...currentItem.preview,
-        image: undefined,
-        imageWidth: undefined,
-        imageHeight: undefined,
-      },
-      ...(currentItem.h > 130 ? { h: 130 } : {}),
+      preview: hasText ? stripped : undefined,
+      // With no text left the preview is empty; mark the failure (with a
+      // timestamp) so enrichment does not immediately refetch it.
+      ...(hasText
+        ? {}
+        : { previewFailed: true, previewFailedAt: Date.now() }),
+      previewAutoHeight: undefined,
+      ...(currentItem.previewAutoHeight &&
+      currentItem.h === currentItem.previewAutoHeight
+        ? { h: 130 }
+        : {}),
     });
   };
   // Fetch Open Graph previews for plain (non-embed) links that do not have
   // one yet. Results are patched onto the item without a history entry, so
   // undo keeps referring to the paste/import that added the link. Failures
-  // are marked on the item and never retried automatically.
+  // are timestamped and retried after 15 minutes (matching the preview
+  // cache TTL), so a transient outage does not disable previews for good.
   useEffect(() => {
     if (gallery) return;
     let cancelled = false;
     for (const item of board.items) {
+      const failureFresh =
+        item.previewFailed &&
+        Date.now() - (item.previewFailedAt ?? 0) < 15 * 60 * 1000;
       if (
         item.kind !== "link" ||
         !item.src ||
         embedUrl(item.src) ||
         item.preview ||
-        item.previewFailed
+        failureFresh
       )
         continue;
       const src = item.src;
@@ -382,14 +400,18 @@ export default function App({ initial }: { initial?: Workspace }) {
           !currentItem ||
           currentItem.src !== src ||
           currentItem.preview ||
-          currentItem.previewFailed
+          (currentItem.previewFailed &&
+            Date.now() - (currentItem.previewFailedAt ?? 0) <
+              15 * 60 * 1000)
         )
           return;
         if (!preview) {
-          patch(item.id, { previewFailed: true });
+          patch(item.id, {
+            previewFailed: true,
+            previewFailedAt: Date.now(),
+          });
           return;
         }
-        const hostTitle = new URL(src).hostname.replace(/^www\./, "");
         const ratio =
           preview.imageWidth && preview.imageHeight
             ? preview.imageWidth / preview.imageHeight
@@ -400,15 +422,17 @@ export default function App({ initial }: { initial?: Workspace }) {
           220,
           Math.max(96, Math.round((currentItem.w - 2) / ratio)),
         );
+        const grown = imageH + 92 + 28;
         patch(item.id, {
           preview,
-          // Adopt the page title only while the card still shows the
-          // hostname it was created with; never override a custom title.
-          ...(preview.title && currentItem.text === hostTitle
+          previewFailed: undefined,
+          previewFailedAt: undefined,
+          // Adopt the page title unless the user explicitly titled the link.
+          ...(preview.title && !currentItem.titleCustom
             ? { text: preview.title }
             : {}),
           ...(preview.image && currentItem.h === 130
-            ? { h: imageH + 92 + 28 }
+            ? { h: grown, previewAutoHeight: grown }
             : {}),
         });
       });
@@ -1078,8 +1102,10 @@ export default function App({ initial }: { initial?: Workspace }) {
       toast("Import up to 100 links at a time.");
       return;
     }
-    if (linkTitle.trim() && items.length === 1)
+    if (linkTitle.trim() && items.length === 1) {
       items[0].text = linkTitle.trim();
+      items[0].titleCustom = true;
+    }
     insert(items);
     setModal(null);
     setLinks("");
@@ -2332,8 +2358,8 @@ export default function App({ initial }: { initial?: Workspace }) {
       title: "Crop image",
       keywords: "crop image trim picture",
       Icon: Crop,
-      disabled: !(selected.length === 1 && active?.kind === "image" && active.src),
-      disabledReason: "Select an image first",
+      disabled: gallery || !(selected.length === 1 && active?.kind === "image" && active.src),
+      disabledReason: gallery ? noBoard : "Select an image first",
       run: () => {
         if (active) {
           setCropTarget({ boardId: board.id, item: { ...active } });
@@ -2978,7 +3004,12 @@ export default function App({ initial }: { initial?: Workspace }) {
                       value={i.text}
                       style={textStyle(i)}
                       placeholder="Type something…"
-                      onChange={(e) => patch(i.id, { text: e.target.value })}
+                      onChange={(e) =>
+                        patch(i.id, {
+                          text: e.target.value,
+                          ...(i.kind === "link" ? { titleCustom: true } : {}),
+                        })
+                      }
                       onFocus={() => {
                         setHistory((h) => [...h.slice(-79), board]);
                         setFuture([]);

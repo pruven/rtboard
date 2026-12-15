@@ -1733,6 +1733,43 @@ describe("command palette", () => {
     expect(screen.getByLabelText("Find on board")).toBeTruthy();
   });
 
+  it("also opens and closes with Cmd+K", () => {
+    render(<App initial={seed()} />);
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  });
+
+  it("restores focus to the opener after running a command", () => {
+    render(<App initial={seed()} />);
+    const opener = screen.getByRole("button", { name: "Command palette" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(document.activeElement).toBe(
+      screen.getByLabelText("Search commands"),
+    );
+    searchAndRun("dark");
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("disables Crop image in the library even with an image selected", () => {
+    const initial = seed();
+    initial.boards[0].items = [
+      { id: "img", kind: "image", x: 0, y: 0, w: 200, h: 100, text: "Pic", src: "https://example.com/pic.png" },
+    ];
+    render(<App initial={initial} />);
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "rtboard" }));
+    openPalette();
+    const input = screen.getByLabelText("Search commands");
+    fireEvent.change(input, { target: { value: "crop image" } });
+    expect(
+      screen.getByRole("option", { name: "Crop image" }).getAttribute("aria-disabled"),
+    ).toBe("true");
+  });
+
   it("opens from the header button and the File menu", () => {
     render(<App initial={seed()} />);
     fireEvent.click(screen.getByRole("button", { name: "Command palette" }));
@@ -1890,12 +1927,40 @@ describe("link previews", () => {
       }),
     );
     render(
-      <App initial={withLink("https://example.com/custom", { text: "My saved link" })} />,
+      <App
+        initial={withLink("https://example.com/custom", {
+          text: "My saved link",
+          titleCustom: true,
+        })}
+      />,
     );
     expect(await screen.findByText("My saved link")).toBeTruthy();
     await waitFor(() =>
       expect(document.querySelector(".bookmark-image")).toBeTruthy(),
     );
+    expect(screen.queryByText("Site title")).toBeNull();
+  });
+
+  it("keeps a custom title that happens to equal the hostname", async () => {
+    vi.stubGlobal(
+      "fetch",
+      stubPreviewFetch({
+        title: "Site title",
+        image: { url: "https://cdn.example.com/og2.jpg" },
+      }),
+    );
+    render(
+      <App
+        initial={withLink("https://example.com/hostname-title", {
+          text: "example.com",
+          titleCustom: true,
+        })}
+      />,
+    );
+    await waitFor(() =>
+      expect(document.querySelector(".bookmark-image")).toBeTruthy(),
+    );
+    expect(screen.getByText("example.com")).toBeTruthy();
     expect(screen.queryByText("Site title")).toBeNull();
   });
 
@@ -1956,6 +2021,7 @@ describe("link previews", () => {
         initial={withLink("https://example.com/broken-image", {
           text: "Broken image",
           h: 340,
+          previewAutoHeight: 340,
           preview: {
             image: "https://cdn.example.com/dead.jpg",
             imageWidth: 1200,
@@ -1976,5 +2042,52 @@ describe("link previews", () => {
     ).toBe("130px");
     expect(screen.getByText("Broken image")).toBeTruthy();
     expect(screen.getByText("Still here.")).toBeTruthy();
+  });
+
+  it("keeps a manually sized card height when its preview image breaks", async () => {
+    const { container } = render(
+      <App
+        initial={withLink("https://example.com/manual-height", {
+          text: "Manual height",
+          h: 340,
+          preview: {
+            image: "https://cdn.example.com/dead2.jpg",
+            imageWidth: 1200,
+            imageHeight: 630,
+            description: "Kept.",
+          },
+        })}
+      />,
+    );
+    const img = container.querySelector<HTMLImageElement>(".bookmark-image");
+    expect(img).toBeTruthy();
+    fireEvent.error(img!);
+    await waitFor(() =>
+      expect(container.querySelector(".bookmark-image")).toBeNull(),
+    );
+    expect(
+      container.querySelector<HTMLElement>('[data-item-id]')?.style.height,
+    ).toBe("340px");
+    expect(screen.getByText("Kept.")).toBeTruthy();
+  });
+
+  it("retries a link whose previous preview failure has expired", async () => {
+    const fetcher = stubPreviewFetch({
+      title: "Recovered",
+      image: { url: "https://cdn.example.com/recovered.jpg" },
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { container } = render(
+      <App
+        initial={withLink("https://example.com/retry-after-failure", {
+          previewFailed: true,
+          previewFailedAt: 0,
+        })}
+      />,
+    );
+    await waitFor(() =>
+      expect(container.querySelector(".bookmark-image")).toBeTruthy(),
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

@@ -22,9 +22,10 @@ const LIST_ID = "command-palette-list";
  * Ctrl+K command palette: a focused search box over the app's actions.
  * Arrow keys move the active row (wrapping), Enter runs it, Escape closes.
  * Disabled commands stay visible so their shortcut/reason can be seen, but
- * they are skipped by keyboard navigation and cannot be run. Closing with
- * Escape or the backdrop restores focus to whatever opened the palette;
- * running a command leaves focus to the command itself.
+ * they are skipped by keyboard navigation and cannot be run. Closing —
+ * with Escape, the backdrop, or by running a command — restores focus to
+ * whatever opened the palette; a command that opens a modal then moves
+ * focus into that dialog instead.
  */
 export function CommandPalette({
   commands,
@@ -40,7 +41,6 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const restoreFocusTo = useRef<HTMLElement | null>(null);
-  const ranCommand = useRef(false);
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const inputId = `palette-input-${uid}`;
   const listboxId = `${LIST_ID}-${uid}`;
@@ -50,13 +50,16 @@ export function CommandPalette({
     [commands, query],
   );
 
-  // Remember where focus was so Escape can put it back. The palette is a
-  // modal dialog, so Tab stays inside it (the input is its only stop).
+  // Remember where focus was so closing can put it back — including after
+  // running a command, so focus never lands on the unmounted input. A
+  // command that opens a modal still wins: its focus-trap effect runs after
+  // this cleanup and moves focus into the dialog. The palette is a modal
+  // dialog, so Tab stays inside it (the input is its only stop).
   useEffect(() => {
     restoreFocusTo.current = document.activeElement as HTMLElement | null;
     inputRef.current?.focus();
     return () => {
-      if (!ranCommand.current) restoreFocusTo.current?.focus?.();
+      restoreFocusTo.current?.focus?.();
     };
   }, []);
 
@@ -92,7 +95,6 @@ export function CommandPalette({
 
   const run = (command: PaletteCommand) => {
     if (command.disabled) return;
-    ranCommand.current = true;
     onRun(command);
   };
 
@@ -117,7 +119,7 @@ export function CommandPalette({
             type="text"
             role="combobox"
             aria-expanded="true"
-            aria-controls={listboxId}
+            aria-controls={results.length ? listboxId : undefined}
             aria-activedescendant={activeId}
             aria-label="Search commands"
             placeholder="Type a command…"

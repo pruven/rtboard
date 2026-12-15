@@ -107,6 +107,13 @@ function viewer() {
         el.append(frame);
       } else {
         el.classList.add("bookmark");
+        // Keep the card's contents inside its fixed board bounds: flex
+        // column with hidden overflow, a clamped description, and an
+        // ellipsised title link, so long metadata cannot spill onto
+        // neighbouring items.
+        el.style.display = "flex";
+        el.style.flexDirection = "column";
+        el.style.overflow = "hidden";
         if (i.preview?.image) {
           const img = document.createElement("img");
           img.src = i.preview.image;
@@ -122,23 +129,36 @@ function viewer() {
               ? i.preview.imageWidth / i.preview.imageHeight
               : 1200 / 630;
           img.style.cssText =
-            "width:100%;height:auto;display:block;margin-bottom:12px;border-radius:8px;background:#0002;max-width:none;max-height:220px;" +
+            "width:100%;height:auto;display:block;border-radius:8px;background:#0002;max-width:none;max-height:220px;flex:none;" +
             "aspect-ratio:" + ratio + ";object-fit:" + (ratio >= 1.15 ? "cover" : "contain");
-          img.onerror = () => img.remove();
-          el.append(img);
+          const imageLink = document.createElement("a");
+          imageLink.href = i.src;
+          imageLink.target = "_blank";
+          imageLink.rel = "noopener";
+          imageLink.style.cssText =
+            "display:block;flex:none;line-height:0;margin-bottom:12px";
+          imageLink.append(img);
+          img.onerror = () => {
+            imageLink.remove();
+            el.style.height = "auto";
+          };
+          el.append(imageLink);
         }
         if (i.preview?.description) {
           const p = document.createElement("p");
           p.textContent = i.preview.description;
           p.style.cssText =
-            "margin:0 0 10px;font-size:12px;line-height:1.5;color:var(--muted)";
+            "margin:0 0 10px;font-size:12px;line-height:1.5;color:var(--muted);flex:none;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical";
           el.append(p);
         }
         const a = document.createElement("a");
         a.href = i.src;
         a.target = "_blank";
         a.rel = "noopener";
-        a.textContent = i.text + " ↗";
+        a.style.cssText =
+          "flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+        a.textContent =
+          (i.preview?.title && !i.titleCustom ? i.preview.title : i.text) + " ↗";
         el.append(a);
       }
       const a = document.createElement("a");

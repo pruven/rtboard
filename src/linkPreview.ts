@@ -9,11 +9,16 @@ export type { LinkPreview };
 const API = "https://api.microlink.io/";
 const CACHE_KEY = "rtboard.linkPreviews.v1";
 const MAX_CONCURRENT = 4;
+// Failures are only suppressed for a while, in memory: a transient network
+// error or rate limit must not disable a link's preview forever, and a
+// failure must not be persisted where it would outlive the outage.
+const FAILURE_TTL = 15 * 60 * 1000;
 
-type Cache = Record<string, LinkPreview | null>;
+type Cache = Record<string, LinkPreview>;
 
 let cache: Cache | null = null;
 const inFlight = new Map<string, Promise<LinkPreview | null>>();
+const failedAt = new Map<string, number>();
 
 function loadCache(): Cache {
   if (cache) return cache;
@@ -24,7 +29,11 @@ function loadCache(): Cache {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (parsed && typeof parsed === "object") {
         for (const [url, value] of Object.entries(parsed)) {
-          cache[url] = value === null ? null : sanitizeLinkPreview(value) ?? null;
+          // Only successful previews are persisted (older versions stored
+          // null for failures; those entries are ignored and will be
+          // overwritten on the next save).
+          const preview = sanitizeLinkPreview(value);
+          if (preview) cache[url] = preview;
         }
       }
     }
@@ -136,10 +145,35 @@ async function requestPreview(
 }
 
 /**
+ * Forget a cached preview image that turned out to be dead (it failed to
+ * load on the board). Title/description are kept; an image-only preview is
+ * dropped entirely and the URL is failure-stamped so it is not refetched
+ * (and re-broken) until the TTL expires.
+ */
+export function forgetLinkPreviewImage(url: string) {
+  const store = loadCache();
+  const cached = store[url];
+  if (!cached?.image) return;
+  const stripped = sanitizeLinkPreview({
+    ...cached,
+    image: undefined,
+    imageWidth: undefined,
+    imageHeight: undefined,
+  });
+  if (stripped) {
+    store[url] = stripped;
+  } else {
+    delete store[url];
+    failedAt.set(url, Date.now());
+  }
+  saveCache();
+}
+
+/**
  * Open Graph preview for a URL, from the local cache (persisted in
  * localStorage) or the Microlink API. Concurrent calls for the same URL
- * share one request; failures resolve to null and are cached too, so a
- * dead link is not retried on every board load.
+ * share one request. Failures resolve to null and suppress retries only
+ * for FAILURE_TTL (in memory), so transient errors recover on their own.
  */
 export function fetchLinkPreview(
   url: string,
@@ -147,12 +181,22 @@ export function fetchLinkPreview(
 ): Promise<LinkPreview | null> {
   const store = loadCache();
   if (url in store) return Promise.resolve(store[url]);
+  const failed = failedAt.get(url);
+  if (failed !== undefined) {
+    if (Date.now() - failed < FAILURE_TTL) return Promise.resolve(null);
+    failedAt.delete(url);
+  }
   const pending = inFlight.get(url);
   if (pending) return pending;
   const request = requestPreview(url, fetcher)
     .then((preview) => {
-      store[url] = preview;
-      saveCache();
+      if (preview) {
+        store[url] = preview;
+        failedAt.delete(url);
+        saveCache();
+      } else {
+        failedAt.set(url, Date.now());
+      }
       return preview;
     })
     .finally(() => inFlight.delete(url));

@@ -38,6 +38,19 @@ export type Item = {
   preview?: LinkPreview;
   /** A preview lookup already failed for this link; do not retry on load. */
   previewFailed?: boolean;
+  /** When the last preview lookup failed (epoch ms); retries after a cooldown. */
+  previewFailedAt?: number;
+  /**
+   * Height the card was auto-grown to for its preview image. Recorded so a
+   * broken image only shrinks cards we grew — never a user's chosen height.
+   */
+  previewAutoHeight?: number;
+  /**
+   * The user supplied this link's title explicitly (link dialog or renaming
+   * the card). Explicit titles are never replaced by the fetched page title,
+   * even when the custom title happens to equal the hostname.
+   */
+  titleCustom?: boolean;
   points?: number[][];
   shape?: "rectangle" | "ellipse";
   stroke?: string;
@@ -131,7 +144,8 @@ export function embedUrl(value: string): string | null {
   }
   return null;
 }
-export function linkItem(src: string, at: Point): Item {
+export function linkItem(src: string, at: Point, title?: string): Item {
+  const customTitle = title?.trim() || undefined;
   const url = safeUrl(src);
   if (!url) throw new Error("Enter a valid http:// or https:// link.");
   const host = new URL(url).hostname;
@@ -157,8 +171,9 @@ export function linkItem(src: string, at: Point): Item {
             : embedUrl(url)
               ? 305
               : 130,
-    text: host.replace(/^www\./, ""),
+    text: customTitle || host.replace(/^www\./, ""),
     src: url,
+    ...(customTitle ? { titleCustom: true } : {}),
   };
 }
 /** Keep only safe, bounded preview fields from untrusted board data. */
@@ -259,6 +274,23 @@ export function validateBoard(input: unknown): Board {
       src: i.src,
       preview: i.kind === "link" ? sanitizeLinkPreview(i.preview) : undefined,
       previewFailed: i.previewFailed === true ? true : undefined,
+      previewFailedAt:
+        i.previewFailed === true &&
+        typeof i.previewFailedAt === "number" &&
+        Number.isFinite(i.previewFailedAt) &&
+        i.previewFailedAt >= 0
+          ? Math.round(i.previewFailedAt)
+          : undefined,
+      previewAutoHeight:
+        i.kind === "link" &&
+        typeof i.previewAutoHeight === "number" &&
+        Number.isFinite(i.previewAutoHeight) &&
+        i.previewAutoHeight >= 1 &&
+        i.previewAutoHeight <= 20000
+          ? i.previewAutoHeight
+          : undefined,
+      titleCustom:
+        i.kind === "link" && i.titleCustom === true ? true : undefined,
       color: colorSafe(i.color),
       stroke: colorSafe(i.stroke),
       strokeWidth: [1, 2, 3, 4, 6, 8, 12].includes(i.strokeWidth || 0)
