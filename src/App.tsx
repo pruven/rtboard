@@ -160,6 +160,7 @@ export default function App({ initial }: { initial?: Workspace }) {
     ),
     [offset, setOffset] = useState<Point>({ x: 0, y: 0 }),
     [zoom, setZoom] = useState(1),
+    [canvasSize, setCanvasSize] = useState({ width: 1000, height: 700 }),
     [space, setSpace] = useState(false);
   const [menu, setMenu] = useState(false),
     [modal, setModal] = useState<Modal>(null),
@@ -1280,15 +1281,37 @@ export default function App({ initial }: { initial?: Workspace }) {
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   }, [gallery]);
+  // Track the canvas size in state so the minimap viewport rectangle stays
+  // correct after a resize instead of reading the DOM during render.
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height)
+        setCanvasSize((s) =>
+          s.width === r.width && s.height === r.height ? s : { width: r.width, height: r.height },
+        );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [gallery]);
   // A minimap drag keeps recentering even when pointermove/up target the
   // canvas (or anywhere else) instead of the minimap element itself.
   useEffect(() => {
     const moveMinimap = (e: PointerEvent) => {
       const drag = minimapDrag.current;
-      if (drag) centerOnMinimapPoint(e.clientX, e.clientY, drag.layout);
+      if (drag && e.pointerId === drag.pointerId)
+        centerOnMinimapPoint(e.clientX, e.clientY, drag.layout);
     };
-    const endMinimap = () => {
-      minimapDrag.current = null;
+    const endMinimap = (e: PointerEvent) => {
+      if (minimapDrag.current?.pointerId === e.pointerId) minimapDrag.current = null;
     };
     window.addEventListener("pointermove", moveMinimap);
     window.addEventListener("pointerup", endMinimap);
@@ -1698,21 +1721,25 @@ export default function App({ initial }: { initial?: Workspace }) {
     ...(i.kind === "text" && i.stroke ? { color: i.stroke } : {}),
   });
   const minimapView = minimapLayout(bounds(board.items));
-  const minimapCanvas = canvas.current?.getBoundingClientRect();
-  const minimapVisible = minimapViewportRect(
-    offset,
-    zoom,
-    { width: minimapCanvas?.width || 1000, height: minimapCanvas?.height || 700 },
-    minimapView,
-  );
+  const minimapVisible = minimapViewportRect(offset, zoom, canvasSize, minimapView);
   const minimapViewport = (() => {
     const left = Math.max(0, minimapVisible.x),
       top = Math.max(0, minimapVisible.y),
       right = Math.min(MINIMAP_WIDTH, minimapVisible.x + minimapVisible.w),
       bottom = Math.min(MINIMAP_HEIGHT, minimapVisible.y + minimapVisible.h);
-    return right > left && bottom > top
-      ? { left, top, width: right - left, height: bottom - top }
-      : null;
+    if (right > left && bottom > top)
+      return { left, top, width: right - left, height: bottom - top, edge: false };
+    // The view lies entirely outside the content bounds: keep a small
+    // indicator clamped to the nearest edge/corner so the user can still
+    // see where they are relative to the board.
+    const size = 10;
+    return {
+      left: Math.min(Math.max(minimapVisible.x, 0), MINIMAP_WIDTH - size),
+      top: Math.min(Math.max(minimapVisible.y, 0), MINIMAP_HEIGHT - size),
+      width: size,
+      height: size,
+      edge: true,
+    };
   })();
   const minimapPercent = (value: number, total: number) => `${(value / total) * 100}%`;
   const toolButtons = [
@@ -2693,6 +2720,8 @@ export default function App({ initial }: { initial?: Workspace }) {
               tabIndex={0}
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
+                // A second pointer must not hijack or restart an active drag.
+                if (minimapDrag.current && minimapDrag.current.pointerId !== e.pointerId) return;
                 e.preventDefault();
                 e.stopPropagation();
                 minimapDrag.current = { pointerId: e.pointerId, layout: minimapView };
@@ -2706,17 +2735,17 @@ export default function App({ initial }: { initial?: Workspace }) {
               }}
               onPointerMove={(e) => {
                 const drag = minimapDrag.current;
-                if (!drag) return;
+                if (!drag || e.pointerId !== drag.pointerId) return;
                 e.stopPropagation();
                 centerOnMinimapPoint(e.clientX, e.clientY, drag.layout);
               }}
               onPointerUp={(e) => {
-                if (!minimapDrag.current) return;
+                if (minimapDrag.current?.pointerId !== e.pointerId) return;
                 e.stopPropagation();
                 minimapDrag.current = null;
               }}
-              onPointerCancel={() => {
-                minimapDrag.current = null;
+              onPointerCancel={(e) => {
+                if (minimapDrag.current?.pointerId === e.pointerId) minimapDrag.current = null;
               }}
               onClick={(e) => centerOnMinimapPoint(e.clientX, e.clientY, minimapView)}
               onKeyDown={(e) => {
@@ -2760,7 +2789,7 @@ export default function App({ initial }: { initial?: Workspace }) {
               })}
               {minimapViewport && (
                 <div
-                  className="minimap-viewport"
+                  className={`minimap-viewport ${minimapViewport.edge ? "minimap-viewport-edge" : ""}`}
                   style={{
                     left: minimapPercent(minimapViewport.left, MINIMAP_WIDTH),
                     top: minimapPercent(minimapViewport.top, MINIMAP_HEIGHT),

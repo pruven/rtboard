@@ -1367,6 +1367,38 @@ describe("minimap navigator", () => {
     expect(view.scale).toBe(1);
   });
 
+  it("ignores a second pointer during a minimap drag", () => {
+    const { container } = withItems();
+    const canvas = container.querySelector(".canvas")!;
+    const minimap = container.querySelector(".minimap")!;
+    fireEvent.pointerDown(minimap, { button: 0, clientX: 100, clientY: 70, pointerId: 1 });
+    expect(transform(container).x).toBeCloseTo(-50);
+
+    // Moves, a fresh down, and an up from another pointer must not affect the drag.
+    fireEvent.pointerMove(canvas, { button: 0, clientX: 10, clientY: 70, pointerId: 2 });
+    fireEvent.pointerDown(minimap, { button: 0, clientX: 10, clientY: 70, pointerId: 2 });
+    fireEvent.pointerUp(canvas, { button: 0, clientX: 10, clientY: 70, pointerId: 2 });
+    expect(transform(container).x).toBeCloseTo(-50);
+
+    // The initiating pointer still drives and ends the drag.
+    fireEvent.pointerMove(canvas, { button: 0, clientX: 10, clientY: 70, pointerId: 1 });
+    expect(transform(container).x).toBeCloseTo(500);
+    fireEvent.pointerUp(canvas, { button: 0, clientX: 10, clientY: 70, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { button: 0, clientX: 100, clientY: 70, pointerId: 1 });
+    expect(transform(container).x).toBeCloseTo(500);
+  });
+
+  it("shows a clamped edge indicator when the view is panned entirely past the content", () => {
+    const { container } = withItems();
+    const minimap = container.querySelector(".minimap")!;
+    expect(container.querySelector(".minimap-viewport-edge")).toBeNull();
+    for (let n = 0; n < 30; n++) fireEvent.keyDown(minimap, { key: "ArrowLeft" });
+    const viewport = container.querySelector<HTMLElement>(".minimap-viewport")!;
+    expect(viewport).toBeTruthy();
+    expect(viewport.classList.contains("minimap-viewport-edge")).toBe(true);
+    expect(parseFloat(viewport.style.left)).toBe(0);
+  });
+
   it("pans with the arrow keys when the minimap is focused", () => {
     const { container } = withItems();
     const minimap = container.querySelector(".minimap")!;

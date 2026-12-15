@@ -622,6 +622,10 @@ button svg {
   background: #4c7ef31c;
   pointer-events: none;
 }
+.minimap-viewport-edge {
+  background: var(--selection);
+  opacity: 0.65;
+}
 .properties {
   position: absolute;
   left: 16px;
@@ -1242,7 +1246,8 @@ button.recent-item:hover {
   }
   .minimap {
     left: 12px;
-    bottom: 18px;
+    /* Clear the centered toolbar (bottom: 20px, ~46px tall), like .zoom-controls. */
+    bottom: 78px;
     width: 132px;
     height: 92px;
   }
