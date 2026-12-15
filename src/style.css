@@ -577,6 +577,55 @@ button svg {
   min-width: 56px;
   font-size: 11px;
 }
+.minimap {
+  position: absolute;
+  left: 16px;
+  bottom: 18px;
+  width: 200px;
+  height: 140px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-color: var(--surface);
+  background-image: radial-gradient(var(--dot) 0.6px, transparent 0.6px);
+  background-size: 12px 12px;
+  box-shadow: 0 4px 18px #0003;
+  cursor: pointer;
+  touch-action: none;
+  z-index: 9;
+}
+.minimap:focus-visible {
+  outline: 2px solid var(--selection);
+  outline-offset: 2px;
+}
+.minimap-rect {
+  position: absolute;
+  min-width: 2px;
+  min-height: 2px;
+  border-radius: 1px;
+  background: var(--muted);
+  opacity: 0.55;
+  pointer-events: none;
+}
+.minimap-rect.minimap-kind-frame {
+  background: transparent;
+  border: 1px solid var(--faint);
+  opacity: 0.8;
+}
+.minimap-rect.minimap-selected {
+  opacity: 1;
+}
+.minimap-viewport {
+  position: absolute;
+  border: 1px solid var(--selection);
+  border-radius: 2px;
+  background: #4c7ef31c;
+  pointer-events: none;
+}
+.minimap-viewport-edge {
+  background: var(--selection);
+  opacity: 0.65;
+}
 .properties {
   position: absolute;
   left: 16px;
@@ -1227,6 +1276,13 @@ button.recent-item:hover {
   }
   .zoom-controls > button:nth-child(2) {
     min-width: 43px;
+  }
+  .minimap {
+    left: 12px;
+    /* Clear the centered toolbar (bottom: 20px, ~46px tall), like .zoom-controls. */
+    bottom: 78px;
+    width: 132px;
+    height: 92px;
   }
   .properties {
     left: 12px;
