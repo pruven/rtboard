@@ -14,6 +14,7 @@ Open the URL Vite prints. `bun run build` produces `dist/` for any static host; 
 ## Canvas
 
 - A board library, compact header, full-screen dotted canvas, six-tool bottom toolbar, and light/dark themes.
+- Recently opened boards (up to eight) are listed in the library's Recent section, stored locally in your browser.
 - Select (V) moves and selects elements. Hand (H) pans the canvas. Hold the middle mouse button and drag to temporarily pan from any tool; releasing restores that tool. Space + drag also temporarily pans.
 - Interactive embeds receive their own mouse events. Middle-drag an embed's footer or selection border to pan, or choose Hand mode to pan over the player itself.
 - Text, freehand drawings, rectangles, ellipses, sticky notes, and arrow connectors. Draw shapes by dragging; double-click text or a note to edit it.

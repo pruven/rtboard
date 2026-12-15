@@ -1263,3 +1263,29 @@ describe("align and distribute selection", () => {
     expect([left("a"), left("b"), left("c")]).toEqual(["0px", "0px", "0px"]);
   });
 });
+
+describe("recent boards", () => {
+  it("tracks opened boards in localStorage, reorders on reopen, and prunes deletions", async () => {
+    const alpha = createBoard("Alpha"), beta = createBoard("Beta");
+    const { container } = render(<App initial={{ boards: [alpha, beta], active: beta.id }} />);
+    const recentNames = () =>
+      [...container.querySelectorAll(".recent-name")].map((n) => n.textContent);
+    const stored = () => localStorage.getItem("rtboard.recentBoards.v1");
+    const library = () => fireEvent.click(screen.getByRole("button", { name: "rtboard" }));
+    library();
+    expect(recentNames()).toEqual(["Beta"]);
+    expect(stored()).toBe(JSON.stringify([beta.id]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Alpha" }));
+    await waitFor(() => expect(stored()).toBe(JSON.stringify([alpha.id, beta.id])));
+    library();
+    expect(recentNames()).toEqual(["Alpha", "Beta"]);
+    fireEvent.click(container.querySelectorAll(".recent-item")[1]);
+    await waitFor(() => expect(stored()).toBe(JSON.stringify([beta.id, alpha.id])));
+    library();
+    expect(recentNames()).toEqual(["Beta", "Alpha"]);
+    fireEvent.click(screen.getByRole("button", { name: "Delete Beta" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete board" }));
+    expect(recentNames()).toEqual(["Alpha"]);
+    expect(stored()).toBe(JSON.stringify([alpha.id]));
+  });
+});
