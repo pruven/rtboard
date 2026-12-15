@@ -82,6 +82,7 @@ import {
   positionArrow,
   drawingConnectorPath,
   updateArrowBindings,
+  validateBoard,
   download,
   shareHtml,
   packageBoard,
@@ -90,7 +91,8 @@ import {
 } from "./model";
 import { createFrame, emptyFrameSize, framePadding, frameContents, slideCamera } from "./frames";
 import { canvasFont, shapePaths, sketchPath, penPath } from "./sketch";
-import { readLegacy, saveWorkspace, readRecentBoards, recordRecentBoard, removeRecentBoard } from "./storage";
+import { readLegacy, readWorkspace, saveWorkspace, readRecentBoards, recordRecentBoard, removeRecentBoard } from "./storage";
+import { subscribeToWorkspaceSaves } from "./tabSync";
 import { exportPng } from "./exportPng";
 import { ImageCropper } from "./ImageCropper";
 import { MAX_MEDIA_BYTES } from "./media";
@@ -117,6 +119,24 @@ type Gesture = {
   duplicate?: boolean;
   axis?: "x" | "y";
 };
+// Boards compare in normalized form, without `updated`: re-reading a board
+// stamps it with the read time and fills in item defaults, so identical
+// content saved by two tabs (one before normalization, one after) would
+// otherwise never look equal. Boards that fail validation fall back to a
+// raw comparison, which can only err towards treating them as changed.
+const boardFingerprint = (boards: Board[]) =>
+  JSON.stringify(
+    boards.map((board) => {
+      try {
+        return { ...validateBoard(board), id: board.id, updated: 0 };
+      } catch {
+        const { updated: _updated, ...rest } = board;
+        return rest;
+      }
+    }),
+  );
+const sameBoards = (a: Board[], b: Board[]) =>
+  boardFingerprint(a) === boardFingerprint(b);
 type BackupDirectory = {
   getFileHandle: (
     name: string,
@@ -157,7 +177,8 @@ export default function App({ initial }: { initial?: Workspace }) {
     [search, setSearch] = useState(""),
     [searchIndex, setSearchIndex] = useState(0),
     [notice, setNotice] = useState(""),
-    [saved, setSaved] = useState("Saved");
+    [saved, setSaved] = useState("Saved"),
+    [tabConflict, setTabConflict] = useState(false);
   const [framesOpen, setFramesOpen] = useState(false);
   const [slideIndex, setSlideIndex] = useState<number | null>(null);
   const savedCamera = useRef<{ offset: Point; zoom: number } | null>(null);
@@ -219,10 +240,17 @@ export default function App({ initial }: { initial?: Workspace }) {
       world: Point;
     } | null>(null),
     pointers = useRef(new Map<number, Point>()),
-    shareLoaded = useRef(false);
+    shareLoaded = useRef(false),
+    workspaceRef = useRef(workspace),
+    syncedWorkspace = useRef(workspace),
+    tabConflictRef = useRef(false),
+    tabSyncQueue = useRef<Promise<void>>(Promise.resolve()),
+    tabSyncGeneration = useRef(0);
   current.current = board;
   selection.current = selected;
   camera.current = { offset, zoom };
+  workspaceRef.current = workspace;
+  tabConflictRef.current = tabConflict;
   useEffect(() => {
     if (interacting && (selected.length !== 1 || selected[0] !== interacting)) setInteracting(null);
   }, [selected, interacting]);
@@ -264,17 +292,111 @@ export default function App({ initial }: { initial?: Workspace }) {
       false,
     );
   useEffect(() => {
+    // While another tab's save is unreconciled, autosave stays paused so
+    // this tab cannot silently overwrite it (or be overwritten until the
+    // user chooses). Clearing the conflict re-runs this effect, which is
+    // what saves "Keep my changes" over the other tab's version.
+    if (tabConflict) return;
     setSaved("Saving…");
+    const snapshot = workspace;
     const timer = setTimeout(() => {
-      void saveWorkspace(workspace)
-        .then(() => setSaved("Saved"))
+      void saveWorkspace(snapshot)
+        .then(() => {
+          syncedWorkspace.current = snapshot;
+          if (!tabConflictRef.current) setSaved("Saved");
+        })
         .catch(() => {
+          if (tabConflictRef.current) return;
           setSaved("Not saved");
           toast("Storage is full. Save a file to keep your changes.");
         });
     }, 350);
     return () => clearTimeout(timer);
-  }, [workspace, toast]);
+  }, [workspace, toast, tabConflict]);
+  // Adopt a workspace another tab saved, keeping this tab's open board and
+  // library/canvas view where they still exist. Undo history and selection
+  // are dropped: they refer to the superseded in-memory boards, and undoing
+  // one would write the stale version back over the other tab's save.
+  const adoptRemoteWorkspace = (latest: Workspace) => {
+    const local = workspaceRef.current;
+    const active = local.boards.some((b) => b.id === local.active)
+      ? local.active
+      : latest.boards.some((b) => b.id === latest.active)
+        ? latest.active
+        : latest.boards[0]?.id || "";
+    const adopted: Workspace = {
+      boards: latest.boards.map((b) => updateArrowBindings(b, true)),
+      active,
+    };
+    syncedWorkspace.current = adopted;
+    workspaceRef.current = adopted;
+    setWorkspace(adopted);
+    setHistory([]);
+    setFuture([]);
+    setSelected([]);
+    setEditing(null);
+    setInteracting(null);
+    setContext(null);
+    setModal(null);
+    setCropTarget(null);
+    if (!active) setGallery(true);
+    return adopted;
+  };
+  useEffect(() => {
+    let cancelled = false;
+    const unsubscribe = subscribeToWorkspaceSaves(() => {
+      const generation = tabSyncGeneration.current;
+      // Serialize notifications: each one re-reads storage when it runs,
+      // so a queued notification observes the newest save, never a stale
+      // snapshot that could overwrite it by adopting out of order.
+      tabSyncQueue.current = tabSyncQueue.current
+        .then(async () => {
+          if (cancelled || tabConflictRef.current) return;
+          if (generation !== tabSyncGeneration.current) return;
+          const syncedAtStart = syncedWorkspace.current;
+          const latest = await readWorkspace();
+          if (cancelled || tabConflictRef.current) return;
+          if (generation !== tabSyncGeneration.current) return;
+          // This tab saved (or adopted) while the read was in flight; that
+          // newer state supersedes the snapshot just read.
+          if (syncedWorkspace.current !== syncedAtStart) return;
+          const synced = syncedWorkspace.current;
+          // The other tab saved exactly what this tab last synced (for
+          // example its mount-time autosave): nothing diverged, and any
+          // pending local edits are still ahead of both copies.
+          if (sameBoards(latest.boards, synced.boards)) return;
+          const dirty =
+            presentationActive.current ||
+            !sameBoards(workspaceRef.current.boards, synced.boards);
+          if (dirty) {
+            tabConflictRef.current = true;
+            setTabConflict(true);
+            return;
+          }
+          adoptRemoteWorkspace(latest);
+          toast("Updated in another tab. Reloaded the latest version.");
+        })
+        .catch(() => {});
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [toast]);
+  const reloadFromOtherTab = async () => {
+    tabSyncGeneration.current += 1;
+    const latest = await readWorkspace();
+    tabConflictRef.current = false;
+    setTabConflict(false);
+    adoptRemoteWorkspace(latest);
+    toast("Reloaded the latest version from the other tab.");
+  };
+  const keepMyChanges = () => {
+    tabSyncGeneration.current += 1;
+    tabConflictRef.current = false;
+    setTabConflict(false);
+    toast("Keeping your changes. This tab will save over the other tab's version.");
+  };
   useEffect(() => {
     if (workspace.active && !gallery) setRecentIds(recordRecentBoard(workspace.active));
   }, [workspace.active, gallery]);
@@ -1667,7 +1789,7 @@ export default function App({ initial }: { initial?: Workspace }) {
           <>
             <span className="header-divider" />
             <input
-              key={board.id}
+              key={`${board.id}:${board.name}`}
               className="board-name"
               aria-label="Board name"
               defaultValue={board.name}
@@ -1687,10 +1809,10 @@ export default function App({ initial }: { initial?: Workspace }) {
           {!gallery && (
             <>
               <span
-                className={`save-status ${saved === "Not saved" ? "error" : ""}`}
+                className={`save-status ${!tabConflict && saved === "Not saved" ? "error" : ""}`}
                 role="status"
               >
-                {saved}
+                {tabConflict ? "Paused" : saved}
                 {backup ? " · Backed up" : ""}
               </span>
               <button
@@ -1727,6 +1849,27 @@ export default function App({ initial }: { initial?: Workspace }) {
           )}
         </div>
       </header>
+      {tabConflict && (
+        <div className="tab-conflict" role="alert">
+          <p>
+            <strong>Changed in another tab.</strong> Autosave is paused in
+            this tab so neither version overwrites the other silently.
+            Reload to use the other tab's version, or keep your changes to
+            save over it.
+          </p>
+          <div className="tab-conflict-actions">
+            <button
+              className="secondary"
+              onClick={() => void reloadFromOtherTab()}
+            >
+              Reload latest version
+            </button>
+            <button className="primary" onClick={keepMyChanges}>
+              Keep my changes
+            </button>
+          </div>
+        </div>
+      )}
       {gallery ? (
         <main className="gallery">
           {workspace.boards.length === 0 ? (

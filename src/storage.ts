@@ -1,4 +1,5 @@
 import { type Workspace, initialWorkspace, validateBoard } from "./model";
+import { notifyWorkspaceSaved } from "./tabSync";
 export const storageKey = "rtboard.workspace.v1";
 export const recentBoardsKey = "rtboard.recentBoards.v1";
 export const recentBoardLimit = 8;
@@ -116,4 +117,9 @@ export async function saveWorkspace(workspace: Workspace) {
   } catch {
     localStorage.setItem(storageKey, JSON.stringify(workspace));
   }
+  // Only reached when the workspace was actually persisted (IndexedDB or
+  // the localStorage fallback): tell other tabs so they reload instead of
+  // overwriting this save with stale state. A failed fallback write throws
+  // above and never broadcasts.
+  notifyWorkspaceSaved();
 }
