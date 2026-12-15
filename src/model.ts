@@ -316,15 +316,33 @@ export function bounds(items: Item[]) {
   };
 }
 export type AlignMode = "left" | "center" | "right" | "top" | "middle" | "bottom";
-const arrangedBoard = (board: Board, moves: Map<string, Partial<Item>>) =>
-  moves.size
-    ? updateArrowBindings({
-        ...board,
-        items: board.items.map((i) =>
-          moves.has(i.id) ? { ...i, ...moves.get(i.id) } : i,
-        ),
-      })
-    : board;
+const arrangedBoard = (board: Board, moves: Map<string, Partial<Item>>) => {
+  if (!moves.size) return board;
+  // A moved frame carries the items fully contained in it (the same set
+  // `frameContents` expands to for drags), smallest frame first so an
+  // inner frame's delta wins over an outer one's. Items with their own
+  // alignment move are skipped — they keep that target instead.
+  const frames = board.items
+    .filter((i) => i.kind === "frame" && moves.has(i.id))
+    .sort((a, b) => a.w * a.h - b.w * b.h);
+  for (const frame of frames) {
+    const patch = moves.get(frame.id);
+    const dx = (patch?.x ?? frame.x) - frame.x,
+      dy = (patch?.y ?? frame.y) - frame.y;
+    if (!dx && !dy) continue;
+    for (const i of board.items) {
+      if (i.kind === "frame" || moves.has(i.id)) continue;
+      if (i.x >= frame.x && i.y >= frame.y && i.x + i.w <= frame.x + frame.w && i.y + i.h <= frame.y + frame.h)
+        moves.set(i.id, { x: i.x + dx, y: i.y + dy });
+    }
+  }
+  return updateArrowBindings({
+    ...board,
+    items: board.items.map((i) =>
+      moves.has(i.id) ? { ...i, ...moves.get(i.id) } : i,
+    ),
+  });
+};
 export function alignItems(board: Board, ids: string[], mode: AlignMode): Board {
   const chosen = board.items.filter((i) => ids.includes(i.id));
   if (chosen.length < 2) return board;

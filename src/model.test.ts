@@ -233,4 +233,38 @@ describe("boards, media, and portable files", () => {
     expect(board.items[1].x).toBe(0);
     expect(arrowEndpoints(board.items[2])).toEqual({ a: { x: 50, y: 100 }, b: { x: 50, y: 200 } });
   });
+  it("carries a frame's contained items along when aligning the frame", () => {
+    const frame: Item = { id: "frame", kind: "frame", x: 100, y: 0, w: 400, h: 300, text: "Slide" },
+      inner = { ...item("inner"), x: 150, y: 50, w: 100, h: 100 },
+      partial = { ...item("partial"), x: 450, y: 50, w: 100, h: 100 },
+      other = { ...item("other"), x: 600, y: 0, w: 100, h: 100 };
+    const board = { ...createBoard(), items: [frame, inner, partial, other], connections: [] };
+    // Align right: the frame moves 100 -> 300 (+200); contained items follow.
+    const result = alignItems(board, ["frame", "other"], "right");
+    expect(result.items.map((i) => [i.id, i.x])).toEqual([
+      ["frame", 300],
+      ["inner", 350],
+      ["partial", 450],
+      ["other", 600],
+    ]);
+    // Aligning only the other item leaves the frame and its contents alone.
+    const untouched = alignItems(board, ["inner", "other"], "right");
+    expect(untouched.items[0].x).toBe(100);
+    expect(untouched.items[2]).toEqual(partial);
+  });
+  it("carries a frame's contained items along when distributing the frame", () => {
+    const frame: Item = { id: "frame", kind: "frame", x: 300, y: 0, w: 200, h: 200, text: "Slide" },
+      inner = { ...item("inner"), x: 320, y: 20, w: 50, h: 50 },
+      a = { ...item("a"), x: 0, y: 0, w: 100, h: 100 },
+      b = { ...item("b"), x: 900, y: 0, w: 100, h: 100 };
+    const board = { ...createBoard(), items: [a, frame, inner, b], connections: [] };
+    // Centers 50 / 400 / 950 distribute to 50 / 500 / 950: frame +100 in x.
+    const result = distributeItems(board, ["a", "frame", "b"], "x");
+    expect(result.items.map((i) => [i.id, i.x])).toEqual([
+      ["a", 0],
+      ["frame", 400],
+      ["inner", 420],
+      ["b", 900],
+    ]);
+  });
 });
