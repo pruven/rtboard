@@ -92,7 +92,7 @@ import {
   encodeShare,
   decodeShare,
 } from "./model";
-import { createFrame, emptyFrameSize, framePadding, frameContents, printPage, printScale, slideCamera, slideItems } from "./frames";
+import { createFrame, emptyFrameSize, framePadding, frameContents, printPage, printScale, slideCamera, slideConnections, slideItems } from "./frames";
 import {
   MINIMAP_HEIGHT,
   MINIMAP_WIDTH,
@@ -199,6 +199,7 @@ export default function App({ initial }: { initial?: Workspace }) {
   // screen canvas never carries a duplicate copy of every slide.
   const [printingHandout, setPrintingHandout] = useState(false);
   const printTitle = useRef<string | null>(null);
+  const printStarting = useRef(false);
   const savedCamera = useRef<{ offset: Point; zoom: number } | null>(null);
   const recentBoards = recentIds
     .map((id) => workspace.boards.find((b) => b.id === id))
@@ -674,22 +675,48 @@ export default function App({ initial }: { initial?: Workspace }) {
       window.print();
       return;
     }
-    printTitle.current = document.title;
-    document.title = `${board.name} handout`;
-    try {
-      flushSync(() => {
-        setEditing(null);
-        setPrintingHandout(true);
-      });
-      window.print();
-    } catch {
-      setPrintingHandout(false);
-      restorePrintTitle();
-      toast("Printing is unavailable in this browser.");
+    if (printStarting.current) return;
+    const printNow = () => {
+      printStarting.current = false;
+      printTitle.current = document.title;
+      document.title = `${board.name} handout`;
+      try {
+        flushSync(() => {
+          setEditing(null);
+          setPrintingHandout(true);
+        });
+        window.print();
+      } catch {
+        setPrintingHandout(false);
+        restorePrintTitle();
+        toast("Printing is unavailable in this browser.");
+      }
+    };
+    // The handout mounts fresh <img> elements; give remote slide images a
+    // chance to load/decode first so they are not blank in the PDF. The
+    // wait is bounded (and skipped entirely when a handout has no
+    // images) so print still opens promptly within the click's
+    // user-activation window.
+    const imageSrcs = [...new Set(frames.flatMap((frame) =>
+      slideItems(board.items, frame).filter((i) => i.kind === "image" && i.src).map((i) => i.src!),
+    ))];
+    if (!imageSrcs.length) {
+      printNow();
+      return;
     }
+    printStarting.current = true;
+    void Promise.race([
+      Promise.allSettled(imageSrcs.map(async (src) => {
+        const img = new Image();
+        img.src = src;
+        await img.decode?.().catch(() => {});
+      })),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ]).then(printNow, printNow);
   };
   useEffect(() => {
     const done = () => {
+      printStarting.current = false;
       setPrintingHandout(false);
       restorePrintTitle();
     };
@@ -1649,11 +1676,6 @@ export default function App({ initial }: { initial?: Workspace }) {
         chooseTool("select");
         return;
       }
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && !gallery && e.key.toLowerCase() === "p") {
-        e.preventDefault();
-        startPrint();
-        return;
-      }
       if (
         (e.target as HTMLElement)?.closest?.(
           "input,textarea,select,[contenteditable]",
@@ -1668,7 +1690,13 @@ export default function App({ initial }: { initial?: Workspace }) {
         return;
       }
       if (gallery) return;
-      if (mod && e.key.toLowerCase() === "n") {
+      // Print stays below the input/modal guard above, so Ctrl/Cmd+P
+      // inside an editor or dialog keeps its native behavior instead
+      // of closing the UI and starting a handout.
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        startPrint();
+      } else if (mod && e.key.toLowerCase() === "n") {
         e.preventDefault();
         newBoard();
       } else if (mod && e.key.toLowerCase() === "a") {
@@ -3596,7 +3624,7 @@ export default function App({ initial }: { initial?: Workspace }) {
         <section className="print-handout" aria-label={`${board.name} handout`}>
           {frames.map((frame, index) => {
             const items = slideItems(board.items, frame);
-            const ids = new Set(items.map((i) => i.id));
+            const connections = slideConnections(board.items, board.connections, frame);
             // Reserve room for the slide heading and footer around the frame.
             const scale = printScale(frame, { w: printPage.w, h: printPage.h - 96 });
             const markerId = `print-arrow-${frame.id}`;
@@ -3634,7 +3662,7 @@ export default function App({ initial }: { initial?: Workspace }) {
                           <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="context-stroke" strokeOpacity="1" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                         </marker>
                       </defs>
-                      {board.connections.filter((c) => ids.has(c.from) && ids.has(c.to)).map((c) => {
+                      {connections.map((c) => {
                         const a = board.items.find((i) => i.id === c.from),
                           b = board.items.find((i) => i.id === c.to);
                         if (!a || !b) return null;

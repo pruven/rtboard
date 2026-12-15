@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { createFrame, frameContents, printPage, printScale, slideCamera, slideItems } from "./frames";
+import { createFrame, frameContents, printPage, printScale, slideCamera, slideConnections, slideItems } from "./frames";
 import { createBoard, parseBoardFile, shareHtml, validateBoard, type Item } from "./model";
 const node: Item = { id: "node", kind: "note", text: "Hello", x: -100, y: 40, w: 200, h: 100 };
 describe("frames", () => {
@@ -41,6 +41,26 @@ describe("frames", () => {
     const touching = { ...node, id: "touching", x: 960, y: 50 };
     expect(slideItems([outside, frame, inside, nested, crossing, touching], frame).map((i) => i.id))
       .toEqual(["inside", "crossing"]);
+  });
+
+  it("includes connections whose geometry intersects a slide, even when an endpoint is outside", () => {
+    const frame = { id: "frame", kind: "frame" as const, text: "Opening", x: 0, y: 0, w: 960, h: 540 };
+    const inside = { ...node, id: "inside", x: 50, y: 50 };
+    const right = { ...node, id: "right", x: 2000, y: 50 };
+    const bottom = { ...node, id: "bottom", x: 400, y: 700 };
+    const left = { ...node, id: "left", x: -500, y: 200 };
+    const farRight = { ...node, id: "farRight", x: 1500, y: 200 };
+    const far = { ...node, id: "far", x: 2000, y: 2000 };
+    const connection = (id: string, from: string, to: string, route?: "elbow") => ({ id, from, to, route });
+    const connections = [
+      connection("crossingRight", "inside", "right"),
+      connection("through", "left", "farRight", "elbow"),
+      connection("crossingBottom", "inside", "bottom"),
+      connection("outside", "right", "far"),
+      connection("missing", "inside", "ghost"),
+    ];
+    expect(slideConnections([inside, right, bottom, left, farRight, far], connections, frame).map((c) => c.id))
+      .toEqual(["crossingRight", "through", "crossingBottom"]);
   });
 
   it("scales a slide to fit the printable page without changing its aspect ratio", () => {

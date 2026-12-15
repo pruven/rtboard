@@ -1,4 +1,4 @@
-import { bounds, type Item, type Point } from "./model";
+import { bounds, connectionGeometry, type Connection, type Item, type Point } from "./model";
 
 export const framePadding = 32;
 export const emptyFrameSize = { w: 960, h: 540 };
@@ -28,6 +28,22 @@ export function slideItems(items: Item[], frame: Item): Item[] {
   return items.filter((i) => i.kind !== "frame" &&
     i.x < frame.x + frame.w && i.y < frame.y + frame.h &&
     i.x + i.w > frame.x && i.y + i.h > frame.y);
+}
+
+/** Connections a presentation slide shows: those whose rendered geometry
+ * intersects the frame, including ones crossing its boundary (the slide
+ * clips the outside part). The endpoint bounding box contains every route
+ * — straight, curved control points and elbow corners all lie between the
+ * endpoints — so testing it against the frame never drops a visible
+ * connection; rare corner false positives are clipped away when drawn. */
+export function slideConnections(items: Item[], connections: Connection[], frame: Item): Connection[] {
+  return connections.filter((c) => {
+    const a = items.find((i) => i.id === c.from), b = items.find((i) => i.id === c.to);
+    if (!a || !b) return false;
+    const { a: p, b: q } = connectionGeometry(a, b, c.route);
+    return Math.min(p.x, q.x) < frame.x + frame.w && Math.max(p.x, q.x) > frame.x &&
+      Math.min(p.y, q.y) < frame.y + frame.h && Math.max(p.y, q.y) > frame.y;
+  });
 }
 
 /** Printable area of an A4 landscape page at 10mm margins, in CSS pixels. */
