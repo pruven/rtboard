@@ -22,6 +22,7 @@ Open the URL Vite prints. `bun run build` produces `dist/` for any static host; 
 - Choose One end, Both ends, or None for connector arrowheads. The setting applies to attached connectors and standalone connectors and is preserved in exports.
 - Font size, bold, italic, alignment, fill colors, border colors, and stroke widths.
 - Drag selection, Shift-click selection, group movement, duplication, layer order, resizing, arrow-key nudging, undo, and redo. Shift-resize preserves aspect ratio.
+- Align two or more selected elements by their left, center, or right edges and top, middle, or bottom edges, and distribute three or more evenly by their centers, from the Arrange row in the properties panel.
 - Drag selected elements by their body or selection border. Drag the space between selected elements to move the group. Selected media can be dragged too; click Interact or double-click it to use playback controls, then grab its border to move it again.
 - Paste links or text, or drag in media. Import lists of links from File. Image, video, and audio files up to 40 MB each are supported.
 - Right-click a selected image and choose Crop image to crop, straighten, rotate, flip, zoom, or reset it. Apply crop saves the result; Cancel keeps the original. Crops support undo and redo.

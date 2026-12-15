@@ -10,6 +10,9 @@ import {
   shareHtml,
   parseBoardFile,
   duplicateItems,
+  alignItems,
+  distributeItems,
+  arrowEndpoints,
   linkItem,
   connectionPoints,
   encodeShare,
@@ -159,5 +162,75 @@ describe("boards, media, and portable files", () => {
       p = connectionPoints(b.items[0], b.items[1]);
     expect(p.a).toEqual({ x: 200, y: 50 });
     expect(p.b).toEqual({ x: 400, y: 50 });
+  });
+  const arrangeFixture = () => ({
+    ...createBoard("Arrange"),
+    items: [
+      { ...item("a"), x: 0, y: 20, w: 100, h: 100 },
+      { ...item("b"), x: 300, y: 0, w: 200, h: 50 },
+      { ...item("c"), x: 150, y: 80, w: 50, h: 200 },
+      { ...item("d"), x: 900, y: 900 },
+    ],
+    connections: [{ id: "link", from: "a", to: "b" }],
+  });
+  it.each([
+    ["left", "x", { a: 0, b: 0, c: 0 }],
+    ["center", "x", { a: 200, b: 150, c: 225 }],
+    ["right", "x", { a: 400, b: 300, c: 450 }],
+    ["top", "y", { a: 0, b: 0, c: 0 }],
+    ["middle", "y", { a: 90, b: 115, c: 40 }],
+    ["bottom", "y", { a: 180, b: 230, c: 80 }],
+  ] as const)("aligns a selection to the %s", (mode, axis, expected) => {
+    const b = arrangeFixture(), result = alignItems(b, ["a", "b", "c"], mode);
+    expect(Object.fromEntries(result.items.slice(0, 3).map((i) => [i.id, i[axis]]))).toEqual(expected);
+    expect(result.items[3]).toEqual(b.items[3]);
+    expect(result.connections).toEqual(b.connections);
+    expect(b.items[1].x).toBe(300);
+  });
+  it("does nothing for a single item, an unknown id, or an already aligned selection", () => {
+    const b = arrangeFixture();
+    expect(alignItems(b, ["a"], "left")).toBe(b);
+    expect(alignItems(b, ["missing"], "left")).toBe(b);
+    const aligned = alignItems(b, ["a", "b", "c"], "left");
+    expect(alignItems(aligned, ["a", "b", "c"], "left")).toBe(aligned);
+  });
+  it("distributes three items by evenly spacing their centers on each axis", () => {
+    const across = {
+      ...createBoard("Across"),
+      items: [
+        { ...item("a"), x: 0, w: 100 },
+        { ...item("b"), x: 210, w: 100 },
+        { ...item("c"), x: 600, w: 200 },
+      ],
+      connections: [],
+    };
+    expect(distributeItems(across, ["c", "a", "b"], "x").items.map((i) => i.x)).toEqual([0, 325, 600]);
+    const down = {
+      ...createBoard("Down"),
+      items: [
+        { ...item("a"), y: 0, h: 100 },
+        { ...item("b"), y: 210, h: 60 },
+        { ...item("c"), y: 500, h: 200 },
+      ],
+      connections: [],
+    };
+    expect(distributeItems(down, ["b", "c", "a"], "y").items.map((i) => i.y)).toEqual([0, 295, 500]);
+  });
+  it("does nothing when distributing fewer than three items or items sharing a center", () => {
+    const b = arrangeFixture();
+    expect(distributeItems(b, ["a", "b"], "x")).toBe(b);
+    const stacked = {
+      ...b,
+      items: b.items.map((i) => ({ ...i, x: 100 - i.w / 2 })),
+    };
+    expect(distributeItems(stacked, ["a", "b", "c"], "x")).toBe(stacked);
+  });
+  it("keeps bound arrows attached when their endpoints are aligned", () => {
+    const source = { ...item("s"), x: 0, y: 0, w: 100, h: 100 },
+      target = { ...item("t"), x: 300, y: 200, w: 100, h: 100 },
+      arrow: Item = { id: "arrow", kind: "drawing", arrow: true, x: 0, y: 0, w: 10, h: 10, text: "", points: [[0, 0], [10, 10]], startBinding: "s", endBinding: "t", bindingsInitialized: true };
+    const board = alignItems({ ...createBoard(), items: [source, target, arrow], connections: [] }, ["s", "t"], "left");
+    expect(board.items[1].x).toBe(0);
+    expect(arrowEndpoints(board.items[2])).toEqual({ a: { x: 50, y: 100 }, b: { x: 50, y: 200 } });
   });
 });

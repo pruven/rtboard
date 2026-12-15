@@ -315,6 +315,48 @@ export function bounds(items: Item[]) {
     h: Math.max(...items.map((i) => i.y + i.h)) - y,
   };
 }
+export type AlignMode = "left" | "center" | "right" | "top" | "middle" | "bottom";
+const arrangedBoard = (board: Board, moves: Map<string, Partial<Item>>) =>
+  moves.size
+    ? updateArrowBindings({
+        ...board,
+        items: board.items.map((i) =>
+          moves.has(i.id) ? { ...i, ...moves.get(i.id) } : i,
+        ),
+      })
+    : board;
+export function alignItems(board: Board, ids: string[], mode: AlignMode): Board {
+  const chosen = board.items.filter((i) => ids.includes(i.id));
+  if (chosen.length < 2) return board;
+  const box = bounds(chosen), moves = new Map<string, Partial<Item>>();
+  for (const i of chosen) {
+    const patch: Partial<Item> =
+      mode === "left" ? { x: box.x }
+      : mode === "right" ? { x: box.x + box.w - i.w }
+      : mode === "center" ? { x: box.x + box.w / 2 - i.w / 2 }
+      : mode === "top" ? { y: box.y }
+      : mode === "bottom" ? { y: box.y + box.h - i.h }
+      : { y: box.y + box.h / 2 - i.h / 2 };
+    if ((patch.x !== undefined && patch.x !== i.x) || (patch.y !== undefined && patch.y !== i.y))
+      moves.set(i.id, patch);
+  }
+  return arrangedBoard(board, moves);
+}
+export function distributeItems(board: Board, ids: string[], axis: "x" | "y"): Board {
+  const chosen = board.items.filter((i) => ids.includes(i.id));
+  if (chosen.length < 3) return board;
+  const center = (i: Item) => (axis === "x" ? i.x + i.w / 2 : i.y + i.h / 2);
+  const sorted = [...chosen].sort((a, b) => center(a) - center(b));
+  const first = center(sorted[0]), last = center(sorted.at(-1)!);
+  if (last === first) return board;
+  const step = (last - first) / (sorted.length - 1), moves = new Map<string, Partial<Item>>();
+  sorted.forEach((i, index) => {
+    const target = first + step * index - (axis === "x" ? i.w : i.h) / 2;
+    if (target !== i[axis]) moves.set(i.id, { [axis]: target } as Partial<Item>);
+  });
+  return arrangedBoard(board, moves);
+}
+
 export function connectionPoints(
   a: Pick<Item, "x" | "y" | "w" | "h" | "shape">,
   b: Pick<Item, "x" | "y" | "w" | "h" | "shape">,

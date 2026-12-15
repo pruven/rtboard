@@ -1236,3 +1236,30 @@ describe("fullscreen presentation", () => {
     expect(exit).toHaveBeenCalledOnce();
   });
 });
+
+describe("align and distribute selection", () => {
+  it("arranges selected items from the properties panel and supports undo", () => {
+    const initial = seed();
+    initial.boards[0].items = [
+      { id: "a", kind: "shape", x: 0, y: 20, w: 100, h: 100, text: "A" },
+      { id: "b", kind: "shape", x: 300, y: 0, w: 200, h: 50, text: "B" },
+      { id: "c", kind: "shape", x: 150, y: 80, w: 50, h: 200, text: "C" },
+    ];
+    const { container } = render(<App initial={initial} />);
+    const canvas = container.querySelector(".canvas")!;
+    const left = (id: string) =>
+      container.querySelector<HTMLElement>(`[data-item-id="${id}"]`)!.style.left;
+    fireEvent.pointerDown(container.querySelector('[data-item-id="a"]')!, { button: 0, clientX: 10, clientY: 30, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 10, clientY: 30, pointerId: 1 });
+    expect(screen.queryByRole("button", { name: "Align left edges" })).toBeNull();
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    expect(screen.getByRole("button", { name: "Align left edges" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Distribute horizontally" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Align left edges" }));
+    expect([left("a"), left("b"), left("c")]).toEqual(["0px", "0px", "0px"]);
+    fireEvent.click(screen.getByRole("button", { name: "Distribute horizontally" }));
+    expect([left("a"), left("b"), left("c")]).toEqual(["12.5px", "0px", "0px"]);
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect([left("a"), left("b"), left("c")]).toEqual(["0px", "0px", "0px"]);
+  });
+});
