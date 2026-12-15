@@ -89,6 +89,16 @@ import {
   decodeShare,
 } from "./model";
 import { createFrame, emptyFrameSize, framePadding, frameContents, slideCamera } from "./frames";
+import {
+  MINIMAP_HEIGHT,
+  MINIMAP_WIDTH,
+  minimapItemRect,
+  minimapLayout,
+  minimapPointToWorld,
+  minimapViewportRect,
+  offsetToCenterWorld,
+  type MinimapLayout,
+} from "./minimap";
 import { canvasFont, shapePaths, sketchPath, penPath } from "./sketch";
 import { readLegacy, saveWorkspace, readRecentBoards, recordRecentBoard, removeRecentBoard } from "./storage";
 import { exportPng } from "./exportPng";
@@ -202,6 +212,8 @@ export default function App({ initial }: { initial?: Workspace }) {
   } | null>(null);
   const reconnectHandle = useRef<SVGCircleElement | null>(null);
   const canvas = useRef<HTMLDivElement>(null),
+    minimap = useRef<HTMLDivElement>(null),
+    minimapDrag = useRef<{ pointerId: number; layout: MinimapLayout } | null>(null),
     files = useRef<HTMLInputElement>(null),
     imports = useRef<HTMLInputElement>(null),
     gesture = useRef<Gesture | null>(null),
@@ -467,6 +479,29 @@ export default function App({ initial }: { initial?: Workspace }) {
       y: y - ((y - c.offset.y) * z) / c.zoom,
     });
     setZoom(z);
+  };
+  // Centre the canvas viewport on a minimap point, keeping the current zoom.
+  // Reads zoom/sizes through refs so it is safe to call from window listeners
+  // registered once (see the minimap drag effect below).
+  const centerOnMinimapPoint = (clientX: number, clientY: number, layout: MinimapLayout) => {
+    const el = minimap.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const world = minimapPointToWorld(
+      {
+        x: ((clientX - r.left) * layout.width) / (r.width || layout.width),
+        y: ((clientY - r.top) * layout.height) / (r.height || layout.height),
+      },
+      layout,
+    );
+    const c = canvas.current?.getBoundingClientRect();
+    setOffset(
+      offsetToCenterWorld(
+        world,
+        { width: c?.width || 1000, height: c?.height || 700 },
+        camera.current.zoom,
+      ),
+    );
   };
   const openBoard = (id: string) => {
     chooseTool("select");
@@ -868,6 +903,7 @@ export default function App({ initial }: { initial?: Workspace }) {
     setPreview(g);
   };
   const cancelGesture = () => {
+    minimapDrag.current = null;
     const g = gesture.current;
     if (g && ["drag", "resize"].includes(g.kind)) {
       change(g.undoBefore || g.before, false);
@@ -1244,6 +1280,27 @@ export default function App({ initial }: { initial?: Workspace }) {
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   }, [gallery]);
+  // A minimap drag keeps recentering even when pointermove/up target the
+  // canvas (or anywhere else) instead of the minimap element itself.
+  useEffect(() => {
+    const moveMinimap = (e: PointerEvent) => {
+      const drag = minimapDrag.current;
+      if (drag) centerOnMinimapPoint(e.clientX, e.clientY, drag.layout);
+    };
+    const endMinimap = () => {
+      minimapDrag.current = null;
+    };
+    window.addEventListener("pointermove", moveMinimap);
+    window.addEventListener("pointerup", endMinimap);
+    window.addEventListener("pointercancel", endMinimap);
+    return () => {
+      window.removeEventListener("pointermove", moveMinimap);
+      window.removeEventListener("pointerup", endMinimap);
+      window.removeEventListener("pointercancel", endMinimap);
+    };
+    // centerOnMinimapPoint only reads refs, so the mount-time closure stays valid.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const closeReconnect = () => {
     setModal(null);
     setReconnectDraft(null);
@@ -1640,6 +1697,24 @@ export default function App({ initial }: { initial?: Workspace }) {
     textAlign: i.align || "left",
     ...(i.kind === "text" && i.stroke ? { color: i.stroke } : {}),
   });
+  const minimapView = minimapLayout(bounds(board.items));
+  const minimapCanvas = canvas.current?.getBoundingClientRect();
+  const minimapVisible = minimapViewportRect(
+    offset,
+    zoom,
+    { width: minimapCanvas?.width || 1000, height: minimapCanvas?.height || 700 },
+    minimapView,
+  );
+  const minimapViewport = (() => {
+    const left = Math.max(0, minimapVisible.x),
+      top = Math.max(0, minimapVisible.y),
+      right = Math.min(MINIMAP_WIDTH, minimapVisible.x + minimapVisible.w),
+      bottom = Math.min(MINIMAP_HEIGHT, minimapVisible.y + minimapVisible.h);
+    return right > left && bottom > top
+      ? { left, top, width: right - left, height: bottom - top }
+      : null;
+  })();
+  const minimapPercent = (value: number, total: number) => `${(value / total) * 100}%`;
   const toolButtons = [
     { id: "select", Icon: MousePointer2, label: "Select", key: "V" },
     { id: "hand", Icon: Hand, label: "Hand", key: "H" },
@@ -2607,6 +2682,95 @@ export default function App({ initial }: { initial?: Workspace }) {
               +
             </button>
           </div>
+          {!presenting && (
+            <div
+              ref={minimap}
+              className="minimap"
+              data-ui
+              role="group"
+              aria-label="Minimap"
+              title="Minimap — click or drag to navigate"
+              tabIndex={0}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                minimapDrag.current = { pointerId: e.pointerId, layout: minimapView };
+                try {
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                } catch {
+                  // Pointer capture is best-effort; window listeners still track the drag.
+                }
+                e.currentTarget.focus?.({ preventScroll: true });
+                centerOnMinimapPoint(e.clientX, e.clientY, minimapView);
+              }}
+              onPointerMove={(e) => {
+                const drag = minimapDrag.current;
+                if (!drag) return;
+                e.stopPropagation();
+                centerOnMinimapPoint(e.clientX, e.clientY, drag.layout);
+              }}
+              onPointerUp={(e) => {
+                if (!minimapDrag.current) return;
+                e.stopPropagation();
+                minimapDrag.current = null;
+              }}
+              onPointerCancel={() => {
+                minimapDrag.current = null;
+              }}
+              onClick={(e) => centerOnMinimapPoint(e.clientX, e.clientY, minimapView)}
+              onKeyDown={(e) => {
+                if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const r = canvas.current?.getBoundingClientRect();
+                const stepX = ((r?.width || 1000) * (e.shiftKey ? 0.25 : 0.1)),
+                  stepY = ((r?.height || 700) * (e.shiftKey ? 0.25 : 0.1));
+                setOffset((o) => ({
+                  x: o.x - (e.key === "ArrowRight" ? stepX : e.key === "ArrowLeft" ? -stepX : 0),
+                  y: o.y - (e.key === "ArrowDown" ? stepY : e.key === "ArrowUp" ? -stepY : 0),
+                }));
+              }}
+            >
+              {board.items.map((i) => {
+                const rect = minimapItemRect(i, minimapView);
+                return (
+                  <div
+                    key={i.id}
+                    data-minimap-id={i.id}
+                    className={`minimap-rect minimap-kind-${i.kind} ${selected.includes(i.id) ? "minimap-selected" : ""}`}
+                    style={{
+                      left: minimapPercent(rect.x, MINIMAP_WIDTH),
+                      top: minimapPercent(rect.y, MINIMAP_HEIGHT),
+                      width: minimapPercent(rect.w, MINIMAP_WIDTH),
+                      height: minimapPercent(rect.h, MINIMAP_HEIGHT),
+                      borderRadius: i.shape === "ellipse" ? "50%" : undefined,
+                      ...(selected.includes(i.id)
+                        ? { background: "var(--selection)" }
+                        : i.kind === "note"
+                          ? { background: i.color }
+                          : i.kind === "shape" && i.color && i.color !== "transparent"
+                            ? { background: i.color }
+                            : i.kind === "drawing"
+                              ? { background: i.stroke }
+                              : {}),
+                    }}
+                  />
+                );
+              })}
+              {minimapViewport && (
+                <div
+                  className="minimap-viewport"
+                  style={{
+                    left: minimapPercent(minimapViewport.left, MINIMAP_WIDTH),
+                    top: minimapPercent(minimapViewport.top, MINIMAP_HEIGHT),
+                    width: minimapPercent(minimapViewport.width, MINIMAP_WIDTH),
+                    height: minimapPercent(minimapViewport.height, MINIMAP_HEIGHT),
+                  }}
+                />
+              )}
+            </div>
+          )}
           {searchOpen && (
             <div className="find-bar" data-ui>
               <Search size={15} />
