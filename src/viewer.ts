@@ -155,7 +155,11 @@ function viewer() {
           imageLink.append(img);
           img.onerror = () => {
             imageLink.remove();
-            el.style.height = "auto";
+            // Mirror the board: only unfurl the height the preview itself
+            // added (previewAutoHeight); a user-sized card keeps its size.
+            if (i.previewAutoHeight && i.h === i.previewAutoHeight) {
+              el.style.height = "auto";
+            }
           };
           el.append(imageLink);
         }

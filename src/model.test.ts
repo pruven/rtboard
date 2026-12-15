@@ -273,6 +273,11 @@ describe("boards, media, and portable files", () => {
     );
     expect(parseBoardFile(html).items[0].preview?.imageWidth).toBe(1200);
     expect(parseBoardFile(html).items[0].preview?.imageHeight).toBe(630);
+    // A broken preview image may only unfurl the height the preview added,
+    // mirroring the board — user-sized cards keep their height.
+    expect(html).toContain(
+      "if (i.previewAutoHeight && i.h === i.previewAutoHeight)",
+    );
   });
   it("anchors connections at card boundaries", () => {
     const b = fixture(),
