@@ -52,14 +52,31 @@ describe("recent boards", () => {
     localStorage.setItem(recentBoardsKey, JSON.stringify({ id: "a" }));
     expect(readRecentBoards()).toEqual([]);
   });
-  it("still updates in memory when browser storage is blocked", () => {
+  it("still updates in memory when browser storage is blocked", async () => {
+    vi.resetModules();
+    const fresh = await import("./storage");
     vi.stubGlobal("localStorage", {
       getItem: () => { throw new Error("blocked"); },
       setItem: () => { throw new Error("blocked"); },
       removeItem: () => { throw new Error("blocked"); },
     });
-    expect(readRecentBoards()).toEqual([]);
-    expect(recordRecentBoard("a")).toEqual(["a"]);
-    expect(removeRecentBoard("a")).toEqual([]);
+    expect(fresh.readRecentBoards()).toEqual([]);
+    expect(fresh.recordRecentBoard("a")).toEqual(["a"]);
+    expect(fresh.recordRecentBoard("b")).toEqual(["b", "a"]);
+    expect(fresh.readRecentBoards()).toEqual(["b", "a"]);
+    expect(fresh.removeRecentBoard("a")).toEqual(["b"]);
+    expect(fresh.readRecentBoards()).toEqual(["b"]);
+  });
+  it("keeps recents in memory when writes fail but reads succeed stale", async () => {
+    vi.resetModules();
+    const fresh = await import("./storage");
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem: () => { throw new Error("quota exceeded"); },
+      removeItem: () => {},
+    });
+    expect(fresh.recordRecentBoard("a")).toEqual(["a"]);
+    expect(fresh.recordRecentBoard("b")).toEqual(["b", "a"]);
+    expect(fresh.readRecentBoards()).toEqual(["b", "a"]);
   });
 });

@@ -2,29 +2,50 @@ import { type Workspace, initialWorkspace, validateBoard } from "./model";
 export const storageKey = "rtboard.workspace.v1";
 export const recentBoardsKey = "rtboard.recentBoards.v1";
 export const recentBoardLimit = 8;
+// Latest recents kept in memory so they survive localStorage being blocked
+// or a failed write (quota/private mode); `recentBoardsUnpersisted` marks
+// that the cache may be ahead of what storage holds.
+let cachedRecentBoards: string[] = [];
+let recentBoardsUnpersisted = false;
 export function readRecentBoards(): string[] {
+  if (recentBoardsUnpersisted) return [...cachedRecentBoards];
+  let stored: string | null;
   try {
-    const data: unknown = JSON.parse(localStorage.getItem(recentBoardsKey) || "null");
-    if (!Array.isArray(data)) return [];
-    return [...new Set(data.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, recentBoardLimit);
+    stored = localStorage.getItem(recentBoardsKey);
   } catch {
+    return [...cachedRecentBoards];
+  }
+  try {
+    const data: unknown = JSON.parse(stored || "null");
+    if (!Array.isArray(data)) {
+      cachedRecentBoards = [];
+      return [];
+    }
+    cachedRecentBoards = [...new Set(data.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, recentBoardLimit);
+    return [...cachedRecentBoards];
+  } catch {
+    cachedRecentBoards = [];
     return [];
   }
+}
+function persistRecentBoards(ids: string[]): string[] {
+  cachedRecentBoards = [...ids];
+  try {
+    localStorage.setItem(recentBoardsKey, JSON.stringify(ids));
+    recentBoardsUnpersisted = false;
+  } catch {
+    recentBoardsUnpersisted = true;
+  }
+  return [...ids];
 }
 export function recordRecentBoard(id: string): string[] {
   if (!id) return readRecentBoards();
   const ids = [id, ...readRecentBoards().filter((recent) => recent !== id)].slice(0, recentBoardLimit);
-  try {
-    localStorage.setItem(recentBoardsKey, JSON.stringify(ids));
-  } catch {}
-  return ids;
+  return persistRecentBoards(ids);
 }
 export function removeRecentBoard(id: string): string[] {
   const ids = readRecentBoards().filter((recent) => recent !== id);
-  try {
-    localStorage.setItem(recentBoardsKey, JSON.stringify(ids));
-  } catch {}
-  return ids;
+  return persistRecentBoards(ids);
 }
 export function readLegacy(): Workspace {
   try {

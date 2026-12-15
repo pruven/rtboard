@@ -831,7 +831,7 @@ hr {
 .recent-item + .recent-item {
   border-top: 1px solid var(--border);
 }
-.recent-item:hover {
+button.recent-item:hover {
   background: var(--panel);
 }
 .recent-name {
