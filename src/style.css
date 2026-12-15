@@ -147,6 +147,14 @@ button svg {
   font-size: 12px;
   white-space: nowrap;
 }
+.palette-button {
+  display: flex;
+  gap: 6px;
+  width: auto;
+  padding: 0 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
 .file-button {
   height: 32px;
   border: 1px solid var(--border);
@@ -176,6 +184,9 @@ button svg {
   background-color: var(--bg);
   background-image: radial-gradient(var(--dot) 0.75px, transparent 0.75px);
   user-select: none;
+}
+.canvas.no-grid {
+  background-image: none;
 }
 .world {
   position: absolute;
@@ -367,10 +378,51 @@ button svg {
 .bookmark {
   height: calc(100% - 28px);
   display: flex;
-  align-items: center;
-  padding: 20px;
-  gap: 14px;
+  flex-direction: column;
   border: 1px solid var(--border);
+  overflow: hidden;
+}
+.bookmark-image-link {
+  display: block;
+  flex: none;
+  line-height: 0;
+}
+.bookmark-image {
+  width: 100%;
+  display: block;
+  background: var(--bg);
+  /* Default until the preview's real dimensions arrive (inline style wins). */
+  aspect-ratio: 1200 / 630;
+  max-height: 220px;
+}
+.bookmark-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 20px;
+}
+.bookmark.has-image .bookmark-body {
+  align-items: flex-start;
+  padding: 14px 20px;
+}
+.bookmark-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bookmark-description {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 .bookmark strong {
   font-weight: 500;
@@ -378,7 +430,7 @@ button svg {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.bookmark > a {
+.bookmark-body > a {
   margin-left: auto;
   font-size: 11px;
   white-space: nowrap;
@@ -1009,6 +1061,109 @@ button.recent-item:hover {
   height: 25px;
   border-radius: 4px;
 }
+.palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #0008;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12dvh 20px 20px;
+}
+.command-palette {
+  width: min(560px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 20px 80px #0005;
+  overflow: hidden;
+}
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+}
+.palette-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  outline: none;
+  font-size: 13px;
+  font-family: inherit;
+}
+.palette-search kbd,
+.palette-footer kbd,
+.palette-option kbd {
+  font: 10px inherit;
+  color: var(--muted);
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 4px;
+  background: var(--bg);
+}
+.palette-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 46dvh;
+  overflow: auto;
+}
+.palette-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+.palette-option.active {
+  background: var(--active);
+  color: var(--ink);
+}
+.palette-option.disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.palette-option-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-option-hint {
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.palette-empty {
+  padding: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.palette-footer {
+  display: flex;
+  gap: 16px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--faint);
+}
+.palette-footer span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1238,8 +1393,15 @@ button.recent-item:hover {
   .theme-toggle {
     padding: 0;
   }
-  .theme-toggle span {
+  .theme-toggle span,
+  .palette-button span {
     display: none;
+  }
+  .palette-button {
+    padding: 0;
+  }
+  .palette-backdrop {
+    padding: 8dvh 12px 12px;
   }
   .file-button {
     height: 30px;

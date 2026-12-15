@@ -107,11 +107,76 @@ function viewer() {
         el.append(frame);
       } else {
         el.classList.add("bookmark");
+        // Keep the card's contents inside its fixed board bounds: flex
+        // column with hidden overflow, a clamped description, and an
+        // ellipsised title link, so long metadata cannot spill onto
+        // neighbouring items.
+        el.style.display = "flex";
+        el.style.flexDirection = "column";
+        el.style.overflow = "hidden";
+        // Inline copy of canAdoptPreviewTitle (this function is serialized
+        // into exports and cannot reference module scope): a fetched page
+        // title replaces only the automatic hostname label, never a custom
+        // or legacy non-hostname title.
+        let hostTitle = "";
+        try {
+          hostTitle = new URL(i.src || "").hostname.replace(/^www\./, "");
+        } catch {}
+        const label =
+          i.preview?.title &&
+          !i.titleCustom &&
+          (!i.text || i.text === hostTitle)
+            ? i.preview.title
+            : i.text;
+        if (i.preview?.image) {
+          const img = document.createElement("img");
+          img.src = i.preview.image;
+          img.alt = "";
+          img.loading = "lazy";
+          img.referrerPolicy = "no-referrer";
+          if (i.preview.imageWidth && i.preview.imageHeight) {
+            img.width = i.preview.imageWidth;
+            img.height = i.preview.imageHeight;
+          }
+          const ratio =
+            i.preview.imageWidth && i.preview.imageHeight
+              ? i.preview.imageWidth / i.preview.imageHeight
+              : 1200 / 630;
+          img.style.cssText =
+            "width:100%;height:auto;display:block;border-radius:8px;background:#0002;max-width:none;max-height:220px;flex:none;" +
+            "aspect-ratio:" + ratio + ";object-fit:" + (ratio >= 1.15 ? "cover" : "contain");
+          const imageLink = document.createElement("a");
+          imageLink.href = i.src;
+          imageLink.target = "_blank";
+          imageLink.rel = "noopener";
+          imageLink.setAttribute("aria-label", "Open " + label);
+          imageLink.style.cssText =
+            "display:block;flex:none;line-height:0;margin-bottom:12px";
+          imageLink.append(img);
+          img.onerror = () => {
+            imageLink.remove();
+            // Mirror the board: only unfurl the height the preview itself
+            // added (previewAutoHeight); a user-sized card keeps its size.
+            if (i.previewAutoHeight && i.h === i.previewAutoHeight) {
+              el.style.height = "auto";
+            }
+          };
+          el.append(imageLink);
+        }
+        if (i.preview?.description) {
+          const p = document.createElement("p");
+          p.textContent = i.preview.description;
+          p.style.cssText =
+            "margin:0 0 10px;font-size:12px;line-height:1.5;color:var(--muted);flex:none;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical";
+          el.append(p);
+        }
         const a = document.createElement("a");
         a.href = i.src;
         a.target = "_blank";
         a.rel = "noopener";
-        a.textContent = i.text + " ↗";
+        a.style.cssText =
+          "flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
+        a.textContent = label + " ↗";
         el.append(a);
       }
       const a = document.createElement("a");

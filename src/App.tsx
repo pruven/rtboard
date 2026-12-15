@@ -52,6 +52,14 @@ import {
   Upload,
   Printer,
   Music,
+  Command,
+  LayoutGrid,
+  Share2,
+  Maximize,
+  ZoomIn,
+  ZoomOut,
+  Keyboard,
+  Layers,
 } from "lucide-react";
 import { flushSync } from "react-dom";
 import {
@@ -86,6 +94,7 @@ import {
   drawingConnectorPath,
   updateArrowBindings,
   validateBoard,
+  canAdoptPreviewTitle,
   download,
   shareHtml,
   packageBoard,
@@ -108,6 +117,10 @@ import { readLegacy, readWorkspaceStrict, saveWorkspace, readRecentBoards, recor
 import { subscribeToWorkspaceSaves } from "./tabSync";
 import { exportPng } from "./exportPng";
 import { ImageCropper } from "./ImageCropper";
+import { BookmarkCard } from "./BookmarkCard";
+import { FAILURE_TTL, fetchLinkPreview, forgetLinkPreviewImage } from "./linkPreview";
+import { CommandPalette } from "./CommandPalette";
+import type { PaletteCommand } from "./CommandPalette";
 import { MAX_MEDIA_BYTES } from "./media";
 import { importMarkdown, markdownLimit } from "./markdown";
 import { readTheme, saveTheme } from "./theme";
@@ -187,6 +200,14 @@ export default function App({ initial }: { initial?: Workspace }) {
     [space, setSpace] = useState(false);
   const [menu, setMenu] = useState(false),
     [modal, setModal] = useState<Modal>(null),
+    [paletteOpen, setPaletteOpen] = useState(false),
+    [showGrid, setShowGrid] = useState(() => {
+      try {
+        return localStorage.getItem("rtboard.grid") !== "off";
+      } catch {
+        return true;
+      }
+    }),
     [searchOpen, setSearchOpen] = useState(false),
     [search, setSearch] = useState(""),
     [searchIndex, setSearchIndex] = useState(0),
@@ -322,6 +343,105 @@ export default function App({ initial }: { initial?: Workspace }) {
       },
       false,
     );
+  // A preview image that fails to load (dead CDN, hotlink protection) is
+  // forgotten on the item and in the preview cache, so the dead URL is not
+  // resurrected on the next load. The card height only resets when it is
+  // still exactly the height the preview itself grew it to — a height the
+  // user (or an imported board) chose is left alone.
+  const handlePreviewImageError = (id: string) => {
+    const currentItem = current.current.items.find((i) => i.id === id);
+    if (!currentItem?.preview?.image) return;
+    if (currentItem.src) forgetLinkPreviewImage(currentItem.src);
+    const stripped = {
+      ...currentItem.preview,
+      image: undefined,
+      imageWidth: undefined,
+      imageHeight: undefined,
+    };
+    const hasText = Boolean(stripped.title || stripped.description);
+    patch(id, {
+      preview: hasText ? stripped : undefined,
+      // With no text left the preview is empty; mark the failure (with a
+      // timestamp) so enrichment does not immediately refetch it.
+      ...(hasText
+        ? {}
+        : { previewFailed: true, previewFailedAt: Date.now() }),
+      previewAutoHeight: undefined,
+      ...(currentItem.previewAutoHeight &&
+      currentItem.h === currentItem.previewAutoHeight
+        ? { h: 130 }
+        : {}),
+    });
+  };
+  // Fetch Open Graph previews for plain (non-embed) links that do not have
+  // one yet. Results are patched onto the item without a history entry, so
+  // undo keeps referring to the paste/import that added the link. Failures
+  // are timestamped and retried after FAILURE_TTL (the preview cache TTL),
+  // so a transient outage does not disable previews for good.
+  useEffect(() => {
+    if (gallery) return;
+    let cancelled = false;
+    for (const item of board.items) {
+      const failureFresh =
+        item.previewFailed &&
+        Date.now() - (item.previewFailedAt ?? 0) < FAILURE_TTL;
+      if (
+        item.kind !== "link" ||
+        !item.src ||
+        embedUrl(item.src) ||
+        item.preview ||
+        failureFresh
+      )
+        continue;
+      const src = item.src;
+      void fetchLinkPreview(src).then((preview) => {
+        if (cancelled) return;
+        const currentItem = current.current.items.find((i) => i.id === item.id);
+        if (
+          !currentItem ||
+          currentItem.src !== src ||
+          currentItem.preview ||
+          (currentItem.previewFailed &&
+            Date.now() - (currentItem.previewFailedAt ?? 0) < FAILURE_TTL)
+        )
+          return;
+        if (!preview) {
+          patch(item.id, {
+            previewFailed: true,
+            previewFailedAt: Date.now(),
+          });
+          return;
+        }
+        const ratio =
+          preview.imageWidth && preview.imageHeight
+            ? preview.imageWidth / preview.imageHeight
+            : 1200 / 630;
+        // Grow only untouched default-height cards: enough for the image at
+        // its natural aspect ratio (capped), plus the text body and footer.
+        const imageH = Math.min(
+          220,
+          Math.max(96, Math.round((currentItem.w - 2) / ratio)),
+        );
+        const grown = imageH + 92 + 28;
+        patch(item.id, {
+          preview,
+          previewFailed: undefined,
+          previewFailedAt: undefined,
+          // Adopt the page title unless the user titled the link (explicit
+          // marker, or legacy non-hostname text — see canAdoptPreviewTitle).
+          ...(preview.title && canAdoptPreviewTitle(currentItem)
+            ? { text: preview.title }
+            : {}),
+          ...(preview.image && currentItem.h === 130
+            ? { h: grown, previewAutoHeight: grown }
+            : {}),
+        });
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [board, gallery]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // While another tab's save is unreconciled, autosave stays paused so
     // this tab cannot silently overwrite it (or be overwritten until the
@@ -502,6 +622,13 @@ export default function App({ initial }: { initial?: Workspace }) {
     if (workspace.active && !gallery) setRecentIds(recordRecentBoard(workspace.active));
   }, [workspace.active, gallery]);
   useEffect(() => {
+    try {
+      localStorage.setItem("rtboard.grid", showGrid ? "on" : "off");
+    } catch {
+      // The toggle still works when browser storage is unavailable.
+    }
+  }, [showGrid]);
+  useEffect(() => {
     saveTheme(dark ? "dark" : "light");
     setStroke((current) =>
       current === "#ffffff" || current === "#0a0a0a"
@@ -544,6 +671,12 @@ export default function App({ initial }: { initial?: Workspace }) {
   };
   const finishTool = () => {
     if (!locked) setTool("select");
+  };
+  const openPalette = () => {
+    setModal(null);
+    setMenu(false);
+    setContext(null);
+    setPaletteOpen(true);
   };
   const reset = () => {
     setZoom(1);
@@ -970,8 +1103,10 @@ export default function App({ initial }: { initial?: Workspace }) {
       toast("Import up to 100 links at a time.");
       return;
     }
-    if (linkTitle.trim() && items.length === 1)
+    if (linkTitle.trim() && items.length === 1) {
       items[0].text = linkTitle.trim();
+      items[0].titleCustom = true;
+    }
     insert(items);
     setModal(null);
     setLinks("");
@@ -1653,7 +1788,28 @@ export default function App({ initial }: { initial?: Workspace }) {
         }
         return;
       }
+      // The command palette owns Ctrl/Cmd+K everywhere (including inputs
+      // and the board library) and toggles closed when pressed again.
+      // It sits above the input/modal guard below on purpose: typing in a
+      // text box is exactly where a palette shortcut is most useful.
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        (e.key.toLowerCase() === "k" || e.code === "KeyK")
+      ) {
+        e.preventDefault();
+        if (!e.repeat) {
+          if (paletteOpen) setPaletteOpen(false);
+          else openPalette();
+        }
+        return;
+      }
       if (e.key === "Escape") {
+        if (paletteOpen) {
+          e.preventDefault();
+          setPaletteOpen(false);
+          return;
+        }
         if (modal === "crop") {
           e.preventDefault();
           setModal(null);
@@ -1709,7 +1865,7 @@ export default function App({ initial }: { initial?: Workspace }) {
       } else if (mod && e.key === "d") {
         e.preventDefault();
         duplicate();
-      } else if (mod && (e.key === "f" || e.key === "k")) {
+      } else if (mod && e.key === "f") {
         e.preventDefault();
         setSearchOpen(true);
       } else if (mod && e.key === "s") {
@@ -2054,6 +2210,375 @@ export default function App({ initial }: { initial?: Workspace }) {
     { id: "connect", Icon: MoveUpRight, label: "Connector", key: "C" },
     { id: "shape", Icon: Shapes, label: "Shapes", key: "S" },
   ] as const;
+  const noBoard = gallery ? "Open a board first" : undefined;
+  const paletteCommands: PaletteCommand[] = [
+    {
+      id: "toggle-theme",
+      title: "Toggle theme",
+      keywords: `dark light appearance switch to ${dark ? "light" : "dark"} mode`,
+      hint: dark ? "Dark" : "Light",
+      Icon: dark ? Sun : Moon,
+      run: () => setDark((current) => !current),
+    },
+    {
+      id: "toggle-grid",
+      title: "Toggle grid",
+      keywords: "dot grid dots background canvas hide show",
+      hint: showGrid ? "On" : "Off",
+      Icon: LayoutGrid,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => setShowGrid((current) => !current),
+    },
+    {
+      id: "fit-to-content",
+      title: "Fit to content",
+      shortcut: "⌘1",
+      keywords: "fit zoom view whole board all items frame",
+      Icon: Maximize,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: fit,
+    },
+    {
+      id: "zoom-in",
+      title: "Zoom in",
+      shortcut: "+",
+      keywords: "zoom in larger magnify scale up",
+      Icon: ZoomIn,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => zoomAt(zoom * 1.2),
+    },
+    {
+      id: "zoom-out",
+      title: "Zoom out",
+      shortcut: "−",
+      keywords: "zoom out smaller scale down",
+      Icon: ZoomOut,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => zoomAt(zoom / 1.2),
+    },
+    {
+      id: "reset-zoom",
+      title: "Reset zoom to 100%",
+      shortcut: "⌘0",
+      keywords: "100% actual size reset zoom back",
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: reset,
+    },
+    {
+      id: "undo",
+      title: "Undo",
+      shortcut: "⌘Z",
+      keywords: "undo revert history back",
+      Icon: Undo2,
+      disabled: gallery || !history.length,
+      disabledReason: gallery ? noBoard : "Nothing to undo",
+      run: undo,
+    },
+    {
+      id: "redo",
+      title: "Redo",
+      shortcut: "⇧⌘Z",
+      keywords: "redo repeat history forward",
+      Icon: Redo2,
+      disabled: gallery || !future.length,
+      disabledReason: gallery ? noBoard : "Nothing to redo",
+      run: redo,
+    },
+    {
+      id: "duplicate-selection",
+      title: "Duplicate selection",
+      shortcut: "⌘D",
+      keywords: "duplicate copy clone selection",
+      Icon: Copy,
+      disabled: gallery || !selected.length,
+      disabledReason: gallery ? noBoard : "Select something first",
+      run: duplicate,
+    },
+    {
+      id: "delete-selection",
+      title: "Delete selection",
+      shortcut: "Del",
+      keywords: "delete remove trash selection",
+      Icon: Trash2,
+      disabled: gallery || (!selected.length && !selectedConnection),
+      disabledReason: gallery ? noBoard : "Select something first",
+      run: () => {
+        if (selectedConnection) {
+          change({ ...board, connections: board.connections.filter((c) => c.id !== selectedConnection) });
+          setSelectedConnection(null);
+        } else remove();
+      },
+    },
+    {
+      id: "select-all",
+      title: "Select all",
+      shortcut: "⌘A",
+      keywords: "select all everything items",
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => {
+        setSelectedConnection(null);
+        setSelected(board.items.map((i) => i.id));
+      },
+    },
+    {
+      id: "find-on-board",
+      title: "Find on board",
+      shortcut: "⌘F",
+      keywords: "find search text items board",
+      Icon: Search,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => setSearchOpen(true),
+    },
+    {
+      id: "bring-to-front",
+      title: "Bring to front",
+      keywords: "bring front layer above top order",
+      Icon: ArrowUpToLine,
+      disabled: gallery || !selected.length,
+      disabledReason: gallery ? noBoard : "Select something first",
+      run: () => moveLayer(true),
+    },
+    {
+      id: "send-to-back",
+      title: "Send to back",
+      keywords: "send back layer below bottom order",
+      Icon: ArrowDownToLine,
+      disabled: gallery || !selected.length,
+      disabledReason: gallery ? noBoard : "Select something first",
+      run: () => moveLayer(false),
+    },
+    {
+      id: "crop-image",
+      title: "Crop image",
+      keywords: "crop image trim picture",
+      Icon: Crop,
+      disabled: gallery || !(selected.length === 1 && active?.kind === "image" && active.src),
+      disabledReason: gallery ? noBoard : "Select an image first",
+      run: () => {
+        if (active) {
+          setCropTarget({ boardId: board.id, item: { ...active } });
+          setModal("crop");
+        }
+      },
+    },
+    ...toolButtons.map((t) => ({
+      id: `tool-${t.id}`,
+      title: `${t.label} tool`,
+      shortcut: t.key,
+      keywords: `${t.label} tool switch mode`,
+      Icon: t.Icon,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => chooseTool(t.id),
+    })),
+    {
+      id: "shape-rectangle",
+      title: "Rectangle tool",
+      shortcut: "R",
+      keywords: "rectangle shape box tool",
+      Icon: Square,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => { setShape("rectangle"); chooseTool("shape"); },
+    },
+    {
+      id: "shape-ellipse",
+      title: "Ellipse tool",
+      shortcut: "O",
+      keywords: "ellipse circle oval shape tool",
+      Icon: Circle,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => { setShape("ellipse"); chooseTool("shape"); },
+    },
+    {
+      id: "add-text",
+      title: "Add text",
+      keywords: "add text type new label",
+      Icon: Type,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => addText(center()),
+    },
+    {
+      id: "add-note",
+      title: "Add sticky note",
+      keywords: "add sticky note new",
+      Icon: StickyNote,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => addNote(center()),
+    },
+    {
+      id: "add-frame",
+      title: "Add frame",
+      keywords: "add frame slide new page",
+      Icon: Frame,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: addFrame,
+    },
+    {
+      id: "toggle-frames-panel",
+      title: "Toggle frames panel",
+      keywords: "frames panel slides toggle show hide list",
+      hint: framesOpen ? "Open" : "Closed",
+      Icon: Frame,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => setFramesOpen((current) => !current),
+    },
+    {
+      id: "present-slides",
+      title: "Present slides",
+      keywords: "present slideshow play fullscreen frames",
+      Icon: Play,
+      disabled: gallery || !frames.length,
+      disabledReason: gallery ? noBoard : "Add a frame first",
+      run: startPresentation,
+    },
+    {
+      id: "print-handout",
+      title: "Print / PDF handout",
+      shortcut: "⌘P",
+      keywords: "print pdf handout export paper",
+      Icon: Printer,
+      disabled: gallery || !frames.length,
+      disabledReason: gallery ? noBoard : "Add a frame first",
+      run: startPrint,
+    },
+    {
+      id: "new-board",
+      title: "New board",
+      shortcut: "⌘N",
+      keywords: "new create board blank",
+      Icon: FilePlus2,
+      run: newBoard,
+    },
+    {
+      id: "open-board-file",
+      title: "Open a board file…",
+      keywords: "open import rtboard html file load",
+      Icon: FolderOpen,
+      run: () => imports.current?.click(),
+    },
+    {
+      id: "save-board",
+      title: "Save as .rtboard",
+      shortcut: "⌘S",
+      keywords: "save download export rtboard file",
+      Icon: Download,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => void save("json"),
+    },
+    {
+      id: "copy-share-link",
+      title: "Copy share link",
+      keywords: "share link copy url send",
+      Icon: Share2,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => void copyShare(),
+    },
+    {
+      id: "export-html",
+      title: "Export shareable HTML",
+      keywords: "export shareable html share file download",
+      Icon: Upload,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => void save("html"),
+    },
+    {
+      id: "export-png",
+      title: "Export as PNG",
+      keywords: "export png image picture download",
+      Icon: Download,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => void save("png"),
+    },
+    {
+      id: "add-media",
+      title: "Add images, video, or audio…",
+      keywords: "add media image video audio upload import file",
+      Icon: ImagePlus,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => files.current?.click(),
+    },
+    {
+      id: "add-link",
+      title: "Add a link…",
+      keywords: "add link url embed import",
+      Icon: Link2,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => { setLinks(""); setLinkTitle(""); setModal("link"); },
+    },
+    {
+      id: "import-links",
+      title: "Import links…",
+      keywords: "import links batch paste urls many",
+      Icon: Link2,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => { setLinks(""); setModal("links"); },
+    },
+    {
+      id: "import-markdown",
+      title: "Import Markdown…",
+      keywords: "import markdown md notes headings list",
+      Icon: FilePlus2,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => { setMarkdown(""); setMarkdownError(""); setModal("markdown"); },
+    },
+    {
+      id: "auto-backup",
+      title: backup ? "Change auto-backup folder…" : "Set up auto-backup folder…",
+      keywords: "backup folder auto save every 10 minutes",
+      Icon: Layers,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => void setupBackup(),
+    },
+    {
+      id: "board-library",
+      title: "Go to board library",
+      keywords: "all boards library gallery home back",
+      Icon: Layers,
+      disabled: gallery,
+      disabledReason: "Already in the library",
+      run: () => { setGallery(true); setEditing(null); setMenu(false); },
+    },
+    {
+      id: "keyboard-shortcuts",
+      title: "Keyboard shortcuts",
+      shortcut: "?",
+      keywords: "keyboard shortcuts help keys hotkeys",
+      Icon: Keyboard,
+      run: () => setModal("help"),
+    },
+    ...workspace.boards
+      .filter((b) => gallery || b.id !== workspace.active)
+      .map((b) => ({
+        id: `open-board-${b.id}`,
+        title: `Open board: ${b.name}`,
+        keywords: "open switch go to board",
+        hint: `${b.items.length} item${b.items.length === 1 ? "" : "s"}`,
+        Icon: FolderOpen,
+        run: () => openBoard(b.id),
+      })),
+  ];
   const effectiveTool = tool === "hand" || space || preview?.kind === "pan" ? "hand" : tool;
   return (
     <div className={`app${printingHandout ? " printing-handout" : ""}`}>
@@ -2109,6 +2634,16 @@ export default function App({ initial }: { initial?: Workspace }) {
               </button>
             </>
           )}
+          <button
+            className="header-button palette-button"
+            aria-label="Command palette"
+            title="Command palette (Ctrl+K)"
+            aria-keyshortcuts="Control+K"
+            onClick={openPalette}
+          >
+            <Command size={15} />
+            <span>Commands</span>
+          </button>
           <button
             className="header-button theme-toggle"
             aria-label={`Switch to ${dark ? "light" : "dark"} mode`}
@@ -2281,7 +2816,7 @@ export default function App({ initial }: { initial?: Workspace }) {
       ) : (
         <main
           ref={canvas}
-          className={`canvas ${presenting ? "presenting" : ""} tool-${tool} ${effectiveTool === "hand" ? "panning" : ""} ${preview?.kind === "pan" ? "is-panning" : ""} ${preview?.kind === "drag" ? "is-dragging" : ""}`}
+          className={`canvas${showGrid ? "" : " no-grid"} ${presenting ? "presenting" : ""} tool-${tool} ${effectiveTool === "hand" ? "panning" : ""} ${preview?.kind === "pan" ? "is-panning" : ""} ${preview?.kind === "drag" ? "is-dragging" : ""}`}
           onPointerDownCapture={(e) => {
             if (presenting && !(e.target as HTMLElement)?.closest?.("[data-ui]")) { e.stopPropagation(); return; }
             if ((e.button !== 0 && e.button !== 1) ||
@@ -2470,7 +3005,12 @@ export default function App({ initial }: { initial?: Workspace }) {
                       value={i.text}
                       style={textStyle(i)}
                       placeholder="Type something…"
-                      onChange={(e) => patch(i.id, { text: e.target.value })}
+                      onChange={(e) =>
+                        patch(i.id, {
+                          text: e.target.value,
+                          ...(i.kind === "link" ? { titleCustom: true } : {}),
+                        })
+                      }
                       onFocus={() => {
                         setHistory((h) => [...h.slice(-79), board]);
                         setFuture([]);
@@ -2533,13 +3073,10 @@ export default function App({ initial }: { initial?: Workspace }) {
                         }}
                       />
                     ) : (
-                      <div className="bookmark">
-                        <Link2 size={22} />
-                        <strong>{i.text}</strong>
-                        <a href={i.src} target="_blank" rel="noreferrer">
-                          Open link <ArrowUpRight size={14} />
-                        </a>
-                      </div>
+                      <BookmarkCard
+                        item={i}
+                        onImageError={() => handlePreviewImageError(i.id)}
+                      />
                     )}
                     <div className="embed-footer" title="Middle-drag this footer to pan. Use Hand mode to pan over the player.">
                       <span>{i.src?.replace(/^https?:\/\/(www\.)?/, "")}</span>
@@ -3200,6 +3737,15 @@ export default function App({ initial }: { initial?: Workspace }) {
         <>
           <div className="scrim" onClick={() => setMenu(false)} />
           <div className="file-menu" role="menu">
+            <button
+              role="menuitem"
+              onClick={() => {
+                setMenu(false);
+                openPalette();
+              }}
+            >
+              Command palette <kbd>⌘K</kbd>
+            </button>
             <button role="menuitem" onClick={newBoard}>
               New board <kbd>⌘N</kbd>
             </button>
@@ -3395,6 +3941,16 @@ export default function App({ initial }: { initial?: Workspace }) {
           </div>
         </>
       )}
+      {paletteOpen && !presenting && (
+        <CommandPalette
+          commands={paletteCommands}
+          onClose={() => setPaletteOpen(false)}
+          onRun={(command) => {
+            setPaletteOpen(false);
+            command.run();
+          }}
+        />
+      )}
       {modal && (
         <div
           className="modal-backdrop"
@@ -3519,7 +4075,9 @@ export default function App({ initial }: { initial?: Workspace }) {
                     ["Undo", "⌘ / Ctrl Z"],
                     ["Redo", "⇧ ⌘ / Ctrl Z"],
                     ["Duplicate", "⌘ / Ctrl D"],
+                    ["Command palette", "⌘ / Ctrl K"],
                     ["Find on board", "⌘ / Ctrl F"],
+                    ["Toggle grid", "via ⌘K palette"],
                     ["Save board", "⌘ / Ctrl S"],
                     ["Back to 100%", "⌘ / Ctrl 0"],
                     ["Fit to content", "⌘ / Ctrl 1"],

@@ -12,7 +12,7 @@ import {
 } from "@testing-library/react";
 import App from "./App";
 import { sketchPath } from "./sketch";
-import { createBoard, type Board, type Workspace, type Item } from "./model";
+import { createBoard, linkItem, type Board, type Workspace, type Item } from "./model";
 import { storageKey } from "./storage";
 import { workspaceSyncChannel } from "./tabSync";
 
@@ -1701,5 +1701,436 @@ describe("minimap navigator", () => {
     expect(view.x).toBeCloseTo(-100);
     expect(view.y).toBeCloseTo(-70);
     expect(view.scale).toBe(1);
+  });
+});
+
+describe("command palette", () => {
+  const openPalette = () =>
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  const searchAndRun = (query: string) => {
+    const input = screen.getByLabelText("Search commands");
+    fireEvent.change(input, { target: { value: query } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+
+  it("opens with Ctrl+K, focuses search, and closes with Escape", () => {
+    render(<App initial={seed()} />);
+    openPalette();
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+    const input = screen.getByLabelText("Search commands");
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByRole("option", { name: "Toggle theme" })).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  });
+
+  it("toggles closed with a second Ctrl+K and leaves Ctrl+F for find", () => {
+    render(<App initial={seed()} />);
+    openPalette();
+    openPalette();
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+    expect(screen.getByLabelText("Find on board")).toBeTruthy();
+  });
+
+  it("also opens and closes with Cmd+K", () => {
+    render(<App initial={seed()} />);
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  });
+
+  it("restores focus to the opener after running a command", () => {
+    render(<App initial={seed()} />);
+    const opener = screen.getByRole("button", { name: "Command palette" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(document.activeElement).toBe(
+      screen.getByLabelText("Search commands"),
+    );
+    searchAndRun("dark");
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("disables Crop image in the library even with an image selected", () => {
+    const initial = seed();
+    initial.boards[0].items = [
+      { id: "img", kind: "image", x: 0, y: 0, w: 200, h: 100, text: "Pic", src: "https://example.com/pic.png" },
+    ];
+    render(<App initial={initial} />);
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "rtboard" }));
+    openPalette();
+    const input = screen.getByLabelText("Search commands");
+    fireEvent.change(input, { target: { value: "crop image" } });
+    expect(
+      screen.getByRole("option", { name: "Crop image" }).getAttribute("aria-disabled"),
+    ).toBe("true");
+  });
+
+  it("opens from the header button and the File menu", () => {
+    render(<App initial={seed()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Command palette" }));
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText("Search commands"), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "File" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Command palette/ }));
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+  });
+
+  it("moves the active row with the arrow keys", () => {
+    render(<App initial={seed()} />);
+    openPalette();
+    const input = screen.getByLabelText("Search commands");
+    expect(
+      screen.getByRole("option", { name: "Toggle theme" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(
+      screen.getByRole("option", { name: "Toggle grid" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.queryByRole("option", { name: "Toggle theme" })).toBeTruthy();
+  });
+
+  it("toggles the theme by searching 'dark'", () => {
+    render(<App initial={seed()} />);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    openPalette();
+    searchAndRun("dark");
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(localStorage.getItem("rtboard.theme")).toBe("light");
+  });
+
+  it("toggles and persists the grid off", () => {
+    const first = render(<App initial={seed()} />);
+    const canvas = first.container.querySelector(".canvas")!;
+    expect(canvas.classList.contains("no-grid")).toBe(false);
+    openPalette();
+    searchAndRun("grid");
+    expect(canvas.classList.contains("no-grid")).toBe(true);
+    expect(localStorage.getItem("rtboard.grid")).toBe("off");
+    first.unmount();
+    const second = render(<App initial={seed()} />);
+    expect(
+      second.container.querySelector(".canvas")!.classList.contains("no-grid"),
+    ).toBe(true);
+  });
+
+  it("zooms in through the palette", () => {
+    render(<App initial={seed()} />);
+    expect(screen.getByRole("button", { name: "Fit to content" }).textContent).toBe("100%");
+    openPalette();
+    searchAndRun("zoom in");
+    expect(screen.getByRole("button", { name: "Fit to content" }).textContent).toBe("120%");
+  });
+
+  it("shows unavailable undo as disabled and does not run it", () => {
+    render(<App initial={seed()} />);
+    openPalette();
+    const input = screen.getByLabelText("Search commands");
+    fireEvent.change(input, { target: { value: "undo" } });
+    const option = screen.getByRole("option", { name: "Undo" });
+    expect(option.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+  });
+
+  it("duplicates the selection and undoes it via the palette", () => {
+    const initial = seed();
+    initial.boards[0].items = [
+      { id: "a", kind: "shape", x: 0, y: 0, w: 100, h: 100, text: "A" },
+    ];
+    const { container } = render(<App initial={initial} />);
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    openPalette();
+    searchAndRun("duplicate");
+    expect(container.querySelectorAll(".board-item")).toHaveLength(2);
+    openPalette();
+    searchAndRun("undo");
+    expect(container.querySelectorAll(".board-item")).toHaveLength(1);
+  });
+
+  it("works from the library, with canvas-only commands disabled", () => {
+    render(<App />);
+    openPalette();
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy();
+    const input = screen.getByLabelText("Search commands");
+    fireEvent.change(input, { target: { value: "grid" } });
+    expect(
+      screen.getByRole("option", { name: "Toggle grid" }).getAttribute("aria-disabled"),
+    ).toBe("true");
+    fireEvent.change(input, { target: { value: "dark" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+});
+
+describe("link previews", () => {
+  const withLink = (
+    url = "https://example.com/article",
+    extra: Partial<Item> = {},
+  ) => {
+    const initial = seed();
+    initial.boards[0].items = [linkItem(url, { x: 0, y: 0 })];
+    Object.assign(initial.boards[0].items[0], extra);
+    return initial;
+  };
+  const stubPreviewFetch = (data: unknown) =>
+    vi.fn(async () =>
+      ({ ok: true, json: async () => ({ data }) }) as Response,
+    );
+
+  it("shows the Open Graph image, title, and description for a pasted link", async () => {
+    const fetcher = stubPreviewFetch({
+      title: "Example article",
+      description: "A summary of the article.",
+      image: {
+        url: "https://cdn.example.com/og.jpg",
+        width: 1200,
+        height: 630,
+        type: "image/jpeg",
+      },
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { container } = render(<App initial={withLink()} />);
+    await waitFor(() =>
+      expect(container.querySelector(".bookmark-image")).toBeTruthy(),
+    );
+    const img = container.querySelector<HTMLImageElement>(".bookmark-image");
+    expect(img?.getAttribute("src")).toBe("https://cdn.example.com/og.jpg");
+    expect(img?.getAttribute("width")).toBe("1200");
+    expect(img?.getAttribute("height")).toBe("630");
+    // The image itself links through to the page.
+    expect(img?.closest("a")?.getAttribute("href")).toBe(
+      "https://example.com/article",
+    );
+    expect(screen.getByText("Example article")).toBeTruthy();
+    expect(screen.getByText("A summary of the article.")).toBeTruthy();
+    // 220px image (natural 1200x630 ratio at card width, capped) + body.
+    expect(
+      container.querySelector<HTMLElement>('[data-item-id]')?.style.height,
+    ).toBe("340px");
+    expect(fetcher).toHaveBeenCalledWith(
+      `https://api.microlink.io/?url=${encodeURIComponent("https://example.com/article")}`,
+    );
+  });
+
+  it("does not overwrite a custom link title with the preview title", async () => {
+    vi.stubGlobal(
+      "fetch",
+      stubPreviewFetch({
+        title: "Site title",
+        image: { url: "https://cdn.example.com/og.jpg" },
+      }),
+    );
+    render(
+      <App
+        initial={withLink("https://example.com/custom", {
+          text: "My saved link",
+          titleCustom: true,
+        })}
+      />,
+    );
+    expect(await screen.findByText("My saved link")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelector(".bookmark-image")).toBeTruthy(),
+    );
+    expect(screen.queryByText("Site title")).toBeNull();
+  });
+
+  it("keeps a custom title that happens to equal the hostname", async () => {
+    vi.stubGlobal(
+      "fetch",
+      stubPreviewFetch({
+        title: "Site title",
+        image: { url: "https://cdn.example.com/og2.jpg" },
+      }),
+    );
+    render(
+      <App
+        initial={withLink("https://example.com/hostname-title", {
+          text: "example.com",
+          titleCustom: true,
+        })}
+      />,
+    );
+    await waitFor(() =>
+      expect(document.querySelector(".bookmark-image")).toBeTruthy(),
+    );
+    expect(screen.getByText("example.com")).toBeTruthy();
+    expect(screen.queryByText("Site title")).toBeNull();
+  });
+
+  it("keeps a legacy custom title that predates the titleCustom marker", async () => {
+    // Boards saved before the marker existed have non-hostname text but no
+    // flag; the fetched page title must still not replace it.
+    vi.stubGlobal(
+      "fetch",
+      stubPreviewFetch({
+        title: "Site title",
+        image: { url: "https://cdn.example.com/og3.jpg" },
+      }),
+    );
+    render(
+      <App
+        initial={withLink("https://example.com/legacy-title", {
+          text: "My saved link",
+        })}
+      />,
+    );
+    await waitFor(() =>
+      expect(document.querySelector(".bookmark-image")).toBeTruthy(),
+    );
+    expect(screen.getByText("My saved link")).toBeTruthy();
+    expect(screen.queryByText("Site title")).toBeNull();
+  });
+
+  it("keeps the plain bookmark when the preview request fails", async () => {
+    const fetcher = vi.fn(async (): Promise<Response> => {
+      throw new Error("offline");
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { container } = render(
+      <App initial={withLink("https://example.com/offline")} />,
+    );
+    expect(await screen.findByText("Open link")).toBeTruthy();
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    expect(container.querySelector(".bookmark-image")).toBeNull();
+    expect(screen.getByText("example.com")).toBeTruthy();
+    expect(
+      container.querySelector<HTMLElement>('[data-item-id]')?.style.height,
+    ).toBe("130px");
+  });
+
+  it("does not fetch previews for embeddable links", () => {
+    const fetcher = stubPreviewFetch({ title: "Video" });
+    vi.stubGlobal("fetch", fetcher);
+    const initial = seed();
+    initial.boards[0].items = [
+      linkItem("https://www.youtube.com/watch?v=abc123", { x: 0, y: 0 }),
+    ];
+    render(<App initial={initial} />);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("renders a stored preview without fetching again", () => {
+    const fetcher = stubPreviewFetch({ title: "Other" });
+    vi.stubGlobal("fetch", fetcher);
+    const { container } = render(
+      <App
+        initial={withLink("https://example.com/stored", {
+          text: "Stored title",
+          preview: {
+            image: "https://cdn.example.com/stored.jpg",
+            description: "Stored description.",
+          },
+        })}
+      />,
+    );
+    expect(
+      container
+        .querySelector<HTMLImageElement>(".bookmark-image")
+        ?.getAttribute("src"),
+    ).toBe("https://cdn.example.com/stored.jpg");
+    expect(screen.getByText("Stored description.")).toBeTruthy();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("drops a broken preview image and shrinks the card back", async () => {
+    const { container } = render(
+      <App
+        initial={withLink("https://example.com/broken-image", {
+          text: "Broken image",
+          h: 340,
+          previewAutoHeight: 340,
+          preview: {
+            image: "https://cdn.example.com/dead.jpg",
+            imageWidth: 1200,
+            imageHeight: 630,
+            description: "Still here.",
+          },
+        })}
+      />,
+    );
+    const img = container.querySelector<HTMLImageElement>(".bookmark-image");
+    expect(img).toBeTruthy();
+    fireEvent.error(img!);
+    await waitFor(() =>
+      expect(container.querySelector(".bookmark-image")).toBeNull(),
+    );
+    expect(
+      container.querySelector<HTMLElement>('[data-item-id]')?.style.height,
+    ).toBe("130px");
+    expect(screen.getByText("Broken image")).toBeTruthy();
+    expect(screen.getByText("Still here.")).toBeTruthy();
+  });
+
+  it("keeps a manually sized card height when its preview image breaks", async () => {
+    const { container } = render(
+      <App
+        initial={withLink("https://example.com/manual-height", {
+          text: "Manual height",
+          h: 340,
+          preview: {
+            image: "https://cdn.example.com/dead2.jpg",
+            imageWidth: 1200,
+            imageHeight: 630,
+            description: "Kept.",
+          },
+        })}
+      />,
+    );
+    const img = container.querySelector<HTMLImageElement>(".bookmark-image");
+    expect(img).toBeTruthy();
+    fireEvent.error(img!);
+    await waitFor(() =>
+      expect(container.querySelector(".bookmark-image")).toBeNull(),
+    );
+    expect(
+      container.querySelector<HTMLElement>('[data-item-id]')?.style.height,
+    ).toBe("340px");
+    expect(screen.getByText("Kept.")).toBeTruthy();
+  });
+
+  it("retries a link whose previous preview failure has expired", async () => {
+    const fetcher = stubPreviewFetch({
+      title: "Recovered",
+      image: { url: "https://cdn.example.com/recovered.jpg" },
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { container } = render(
+      <App
+        initial={withLink("https://example.com/retry-after-failure", {
+          previewFailed: true,
+          previewFailedAt: 0,
+        })}
+      />,
+    );
+    await waitFor(() =>
+      expect(container.querySelector(".bookmark-image")).toBeTruthy(),
+    );
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a link whose preview failure is still fresh", async () => {
+    const fetcher = stubPreviewFetch({
+      title: "Too soon",
+      image: { url: "https://cdn.example.com/too-soon.jpg" },
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { container } = render(
+      <App
+        initial={withLink("https://example.com/still-suppressed", {
+          previewFailed: true,
+          previewFailedAt: Date.now(),
+        })}
+      />,
+    );
+    expect(await screen.findByText("Open link")).toBeTruthy();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(container.querySelector(".bookmark-image")).toBeNull();
   });
 });

@@ -16,6 +16,14 @@ export function connectorMarkers(value: unknown) {
 }
 export const connectorRoute = (value: unknown): ConnectorRoute =>
   value === "curved" || value === "elbow" ? value : "straight";
+export type LinkPreview = {
+  image?: string;
+  /** Natural pixel size of `image`, when the preview source reported it. */
+  imageWidth?: number;
+  imageHeight?: number;
+  title?: string;
+  description?: string;
+};
 export type Item = {
   id: string;
   kind: Kind;
@@ -26,6 +34,23 @@ export type Item = {
   text: string;
   color?: string;
   src?: string;
+  /** Open Graph preview fetched for a link item, when available. */
+  preview?: LinkPreview;
+  /** A preview lookup already failed for this link; do not retry on load. */
+  previewFailed?: boolean;
+  /** When the last preview lookup failed (epoch ms); retries after a cooldown. */
+  previewFailedAt?: number;
+  /**
+   * Height the card was auto-grown to for its preview image. Recorded so a
+   * broken image only shrinks cards we grew — never a user's chosen height.
+   */
+  previewAutoHeight?: number;
+  /**
+   * The user supplied this link's title explicitly (link dialog or renaming
+   * the card). Explicit titles are never replaced by the fetched page title,
+   * even when the custom title happens to equal the hostname.
+   */
+  titleCustom?: boolean;
   points?: number[][];
   shape?: "rectangle" | "ellipse";
   stroke?: string;
@@ -119,7 +144,8 @@ export function embedUrl(value: string): string | null {
   }
   return null;
 }
-export function linkItem(src: string, at: Point): Item {
+export function linkItem(src: string, at: Point, title?: string): Item {
+  const customTitle = title?.trim() || undefined;
   const url = safeUrl(src);
   if (!url) throw new Error("Enter a valid http:// or https:// link.");
   const host = new URL(url).hostname;
@@ -145,9 +171,55 @@ export function linkItem(src: string, at: Point): Item {
             : embedUrl(url)
               ? 305
               : 130,
-    text: host.replace(/^www\./, ""),
+    text: customTitle || host.replace(/^www\./, ""),
     src: url,
+    ...(customTitle ? { titleCustom: true } : {}),
   };
+}
+/** Hostname label a link card starts with, e.g. "example.com" for "www.example.com". */
+export function linkHostTitle(src?: string): string {
+  try {
+    return new URL(src || "").hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+/**
+ * Whether a fetched page title may replace the card's text. An explicit
+ * custom title (titleCustom) never gets replaced — even if it equals the
+ * hostname. Legacy items created before the marker existed have no flag, so
+ * fall back to the old hostname check: non-empty text that is not the
+ * hostname is treated as a custom title that must survive.
+ */
+export function canAdoptPreviewTitle(
+  item: Pick<Item, "titleCustom" | "text" | "src">,
+): boolean {
+  if (item.titleCustom) return false;
+  return !item.text || item.text === linkHostTitle(item.src);
+}
+/** Keep only safe, bounded preview fields from untrusted board data. */
+export function sanitizeLinkPreview(value: unknown): LinkPreview | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const p = value as LinkPreview;
+  const image =
+    typeof p.image === "string" ? safeUrl(p.image) || undefined : undefined;
+  const dimension = (n: unknown) =>
+    typeof n === "number" && Number.isFinite(n) && n >= 1 && n <= 10000
+      ? Math.round(n)
+      : undefined;
+  const imageWidth = image ? dimension(p.imageWidth) : undefined;
+  const imageHeight = image ? dimension(p.imageHeight) : undefined;
+  const title =
+    typeof p.title === "string"
+      ? p.title.trim().slice(0, 300) || undefined
+      : undefined;
+  const description =
+    typeof p.description === "string"
+      ? p.description.trim().slice(0, 600) || undefined
+      : undefined;
+  return image || title || description
+    ? { image, imageWidth, imageHeight, title, description }
+    : undefined;
 }
 const colorSafe = (c: unknown) =>
   typeof c === "string" && /^(#[\da-fA-F]{3,8}|transparent)$/.test(c)
@@ -221,6 +293,34 @@ export function validateBoard(input: unknown): Board {
       h: i.h,
       text: i.text,
       src: i.src,
+      preview: i.kind === "link" ? sanitizeLinkPreview(i.preview) : undefined,
+      previewFailed: i.previewFailed === true ? true : undefined,
+      previewFailedAt:
+        i.previewFailed === true &&
+        typeof i.previewFailedAt === "number" &&
+        Number.isFinite(i.previewFailedAt) &&
+        i.previewFailedAt >= 0 &&
+        // A future timestamp would suppress preview retries for as long as
+        // the importer chose; treat it as absent so the retry falls due.
+        i.previewFailedAt <= Date.now()
+          ? Math.round(i.previewFailedAt)
+          : undefined,
+      previewAutoHeight:
+        i.kind === "link" &&
+        typeof i.previewAutoHeight === "number" &&
+        Number.isFinite(i.previewAutoHeight) &&
+        i.previewAutoHeight >= 1 &&
+        i.previewAutoHeight <= 20000
+          ? i.previewAutoHeight
+          : undefined,
+      // Migrate legacy links: before the marker existed, any non-hostname
+      // text was a custom title, so record it as such on load.
+      titleCustom:
+        i.kind === "link" &&
+        (i.titleCustom === true ||
+          (i.text.trim() !== "" && i.text !== linkHostTitle(i.src)))
+          ? true
+          : undefined,
       color: colorSafe(i.color),
       stroke: colorSafe(i.stroke),
       strokeWidth: [1, 2, 3, 4, 6, 8, 12].includes(i.strokeWidth || 0)

@@ -14,6 +14,8 @@ import {
   distributeItems,
   arrowEndpoints,
   linkItem,
+  linkHostTitle,
+  canAdoptPreviewTitle,
   connectionPoints,
   encodeShare,
   decodeShare,
@@ -155,6 +157,126 @@ describe("boards, media, and portable files", () => {
     ).toBeGreaterThan(400);
     expect(linkItem("https://example.com/film.mp4", { x: 0, y: 0 }).kind).toBe(
       "video",
+    );
+  });
+  it("keeps a sanitized link preview on validated boards and drops unsafe ones", () => {
+    const b = {
+      ...createBoard("Links"),
+      items: [
+        {
+          ...linkItem("https://example.com/article", { x: 0, y: 0 }),
+          preview: {
+            image: "https://cdn.example.com/og.jpg",
+            imageWidth: 1200,
+            imageHeight: 630,
+            title: "  Article title  ",
+            description: "Article summary.",
+          },
+          previewFailed: true,
+        },
+        {
+          ...linkItem("https://example.com/bad", { x: 0, y: 300 }),
+          preview: { image: "javascript:alert(1)" },
+        },
+      ],
+      connections: [],
+    };
+    const validated = validateBoard(b);
+    expect(validated.items[0].preview).toEqual({
+      image: "https://cdn.example.com/og.jpg",
+      imageWidth: 1200,
+      imageHeight: 630,
+      title: "Article title",
+      description: "Article summary.",
+    });
+    expect(validated.items[0].previewFailed).toBe(true);
+    expect(validated.items[1].preview).toBeUndefined();
+  });
+  it("drops future preview failure timestamps so retries are not suppressed", () => {
+    const b = {
+      ...createBoard("Links"),
+      items: [
+        {
+          ...linkItem("https://example.com/future", { x: 0, y: 0 }),
+          previewFailed: true,
+          previewFailedAt: Date.now() + 365 * 24 * 60 * 60 * 1000,
+        },
+        {
+          ...linkItem("https://example.com/past", { x: 0, y: 200 }),
+          previewFailed: true,
+          previewFailedAt: 12345,
+        },
+      ],
+      connections: [],
+    };
+    const validated = validateBoard(b);
+    expect(validated.items[0].previewFailed).toBe(true);
+    expect(validated.items[0].previewFailedAt).toBeUndefined();
+    expect(validated.items[1].previewFailedAt).toBe(12345);
+  });
+  it("migrates legacy custom link titles to the explicit marker", () => {
+    const b = {
+      ...createBoard("Links"),
+      items: [
+        // Pre-marker custom title: non-hostname text, no flag.
+        {
+          ...linkItem("https://example.com/legacy", { x: 0, y: 0 }),
+          text: "My saved article",
+        },
+        // Unmodified card: text is exactly the hostname label.
+        linkItem("https://www.example.com/plain", { x: 0, y: 200 }),
+      ],
+      connections: [],
+    };
+    const validated = validateBoard(b);
+    expect(validated.items[0].titleCustom).toBe(true);
+    expect(validated.items[1].titleCustom).toBeUndefined();
+  });
+  it("decides preview-title adoption from the marker and legacy text", () => {
+    expect(linkHostTitle("https://www.example.com/a?b=1")).toBe("example.com");
+    expect(linkHostTitle("not a url")).toBe("");
+    const base = { src: "https://example.com/a", text: "example.com" };
+    // Automatic hostname label: the page title may take over.
+    expect(canAdoptPreviewTitle(base)).toBe(true);
+    // Explicit custom title, even equal to the hostname: never replaced.
+    expect(
+      canAdoptPreviewTitle({ ...base, titleCustom: true }),
+    ).toBe(false);
+    // Legacy custom title without the marker: treated as custom.
+    expect(
+      canAdoptPreviewTitle({ ...base, text: "My saved article" }),
+    ).toBe(false);
+    expect(canAdoptPreviewTitle({ ...base, text: "" })).toBe(true);
+  });
+  it("embeds the preview image in shared HTML", () => {
+    const b = {
+      ...createBoard("Links"),
+      items: [
+        {
+          ...linkItem("https://example.com/article", { x: 0, y: 0 }),
+          text: "Article title",
+          preview: {
+            image: "https://cdn.example.com/og.jpg",
+            imageWidth: 1200,
+            imageHeight: 630,
+            description: "Article summary.",
+          },
+        },
+      ],
+      connections: [],
+    };
+    const html = shareHtml(validateBoard(b));
+    expect(html).toContain("https://cdn.example.com/og.jpg");
+    expect(html).toContain("Article summary.");
+    expect(parseBoardFile(html).items[0].preview?.image).toBe(
+      "https://cdn.example.com/og.jpg",
+    );
+    expect(parseBoardFile(html).items[0].preview?.imageWidth).toBe(1200);
+    expect(parseBoardFile(html).items[0].preview?.imageHeight).toBe(630);
+    // A broken preview image may only unfurl the height the preview added,
+    // mirroring the board — user-sized cards keep their height.
+    expect(html).toContain(
+      "if (i.previewAutoHeight && i.h === i.previewAutoHeight)",
     );
   });
   it("anchors connections at card boundaries", () => {
