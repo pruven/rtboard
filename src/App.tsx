@@ -215,6 +215,7 @@ export default function App({ initial }: { initial?: Workspace }) {
   const canvas = useRef<HTMLDivElement>(null),
     minimap = useRef<HTMLDivElement>(null),
     minimapDrag = useRef<{ pointerId: number; layout: MinimapLayout } | null>(null),
+    minimapRejectedPointers = useRef(new Set<number>()),
     files = useRef<HTMLInputElement>(null),
     imports = useRef<HTMLInputElement>(null),
     gesture = useRef<Gesture | null>(null),
@@ -503,6 +504,15 @@ export default function App({ initial }: { initial?: Workspace }) {
         camera.current.zoom,
       ),
     );
+  };
+  // Forget a pointer whose minimap press was rejected (a second pointer
+  // during a drag). After pointerup the forget is delayed so the click that
+  // follows the release is still recognised and skipped; a cancelled
+  // pointer produces no click, so it is forgotten immediately.
+  const forgetRejectedMinimapPointer = (pointerId: number, delay = 0) => {
+    const forget = () => minimapRejectedPointers.current.delete(pointerId);
+    if (delay) setTimeout(forget, delay);
+    else forget();
   };
   const openBoard = (id: string) => {
     chooseTool("select");
@@ -905,6 +915,7 @@ export default function App({ initial }: { initial?: Workspace }) {
   };
   const cancelGesture = () => {
     minimapDrag.current = null;
+    minimapRejectedPointers.current.clear();
     const g = gesture.current;
     if (g && ["drag", "resize"].includes(g.kind)) {
       change(g.undoBefore || g.before, false);
@@ -1312,6 +1323,8 @@ export default function App({ initial }: { initial?: Workspace }) {
     };
     const endMinimap = (e: PointerEvent) => {
       if (minimapDrag.current?.pointerId === e.pointerId) minimapDrag.current = null;
+      if (minimapRejectedPointers.current.has(e.pointerId))
+        forgetRejectedMinimapPointer(e.pointerId, e.type === "pointerup" ? 500 : 0);
     };
     window.addEventListener("pointermove", moveMinimap);
     window.addEventListener("pointerup", endMinimap);
@@ -1321,7 +1334,7 @@ export default function App({ initial }: { initial?: Workspace }) {
       window.removeEventListener("pointerup", endMinimap);
       window.removeEventListener("pointercancel", endMinimap);
     };
-    // centerOnMinimapPoint only reads refs, so the mount-time closure stays valid.
+    // centerOnMinimapPoint/forgetRejectedMinimapPointer only read refs, so the mount-time closure stays valid.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const closeReconnect = () => {
@@ -2721,7 +2734,11 @@ export default function App({ initial }: { initial?: Workspace }) {
               onPointerDown={(e) => {
                 if (e.button !== 0) return;
                 // A second pointer must not hijack or restart an active drag.
-                if (minimapDrag.current && minimapDrag.current.pointerId !== e.pointerId) return;
+                // Remember it so the click its release generates is skipped too.
+                if (minimapDrag.current && minimapDrag.current.pointerId !== e.pointerId) {
+                  minimapRejectedPointers.current.add(e.pointerId);
+                  return;
+                }
                 e.preventDefault();
                 e.stopPropagation();
                 minimapDrag.current = { pointerId: e.pointerId, layout: minimapView };
@@ -2740,14 +2757,33 @@ export default function App({ initial }: { initial?: Workspace }) {
                 centerOnMinimapPoint(e.clientX, e.clientY, drag.layout);
               }}
               onPointerUp={(e) => {
-                if (minimapDrag.current?.pointerId !== e.pointerId) return;
+                if (minimapDrag.current?.pointerId !== e.pointerId) {
+                  if (minimapRejectedPointers.current.has(e.pointerId))
+                    forgetRejectedMinimapPointer(e.pointerId, 500);
+                  return;
+                }
                 e.stopPropagation();
                 minimapDrag.current = null;
               }}
               onPointerCancel={(e) => {
                 if (minimapDrag.current?.pointerId === e.pointerId) minimapDrag.current = null;
+                else if (minimapRejectedPointers.current.has(e.pointerId))
+                  forgetRejectedMinimapPointer(e.pointerId);
               }}
-              onClick={(e) => centerOnMinimapPoint(e.clientX, e.clientY, minimapView)}
+              onClick={(e) => {
+                const pointerId = (e.nativeEvent as { pointerId?: number }).pointerId;
+                if (pointerId !== undefined && minimapRejectedPointers.current.has(pointerId)) {
+                  minimapRejectedPointers.current.delete(pointerId);
+                  return;
+                }
+                // Clicks without a pointerId: consume one rejected press.
+                if (pointerId === undefined && minimapRejectedPointers.current.size) {
+                  const oldest = minimapRejectedPointers.current.values().next().value;
+                  if (oldest !== undefined) minimapRejectedPointers.current.delete(oldest);
+                  return;
+                }
+                centerOnMinimapPoint(e.clientX, e.clientY, minimapView);
+              }}
               onKeyDown={(e) => {
                 if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
                 e.preventDefault();
