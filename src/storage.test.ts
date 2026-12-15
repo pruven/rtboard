@@ -85,8 +85,9 @@ describe("recent boards", () => {
   });
 });
 
-// Minimal IndexedDB that opens successfully but holds no workspace.
-function stubEmptyIndexedDB() {
+// Minimal IndexedDB that opens successfully; `stored` is the record its
+// get returns (undefined for no workspace stored yet).
+function stubEmptyIndexedDB(stored: unknown = undefined) {
   const makeRequest = (result?: unknown) => {
     const request: Record<string, unknown> = { result };
     queueMicrotask(() => {
@@ -96,7 +97,7 @@ function stubEmptyIndexedDB() {
   };
   const db = {
     transaction: () => ({
-      objectStore: () => ({ get: () => makeRequest(undefined) }),
+      objectStore: () => ({ get: () => makeRequest(stored) }),
     }),
     close: () => {},
   };
@@ -128,6 +129,20 @@ describe("readWorkspaceStrict", () => {
       removeItem: () => {},
     });
     await expect(readWorkspaceStrict()).rejects.toThrow("blocked");
+    await expect(readWorkspace()).resolves.toEqual({ boards: [], active: "" });
+  });
+
+  it("rejects a present malformed IndexedDB record instead of resolving empty", async () => {
+    stubEmptyIndexedDB({ boards: "corrupt" });
+    await expect(readWorkspaceStrict()).rejects.toThrow("malformed");
+    // The lenient startup read still falls back to an empty workspace.
+    await expect(readWorkspace()).resolves.toEqual({ boards: [], active: "" });
+  });
+
+  it("rejects a present malformed localStorage record instead of resolving empty", async () => {
+    stubEmptyIndexedDB();
+    localStorage.setItem(storageKey, JSON.stringify({ boards: "corrupt" }));
+    await expect(readWorkspaceStrict()).rejects.toThrow("malformed");
     await expect(readWorkspace()).resolves.toEqual({ boards: [], active: "" });
   });
 });
