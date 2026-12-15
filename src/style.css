@@ -1444,29 +1444,38 @@ button.recent-item:hover {
 .presentation-controls span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 70px; text-align: center; }
 
 /* Print/PDF handout: mounted only while printing (see `printingHandout`).
-   One slide per landscape page, in frame order, on a light background
-   regardless of the on-screen theme so text stays readable on paper. */
+   One slide per landscape page, in frame order, in the current color
+   theme (dark or light) so the PDF matches what is on screen. */
 .print-handout { display: none; }
 @media print {
   @page { size: A4 landscape; margin: 10mm; }
-  html, body, #root { height: auto; }
-  body { background: #fff; }
+  /* Backgrounds must print in either theme, or a dark handout would
+     come out white-on-white. */
+  html, body, #root {
+    height: auto;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body { background: var(--bg); }
   .app.printing-handout {
     height: auto;
     overflow: visible;
     display: block;
-    background: #fff;
+    background: var(--bg);
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
   .app.printing-handout > :not(.print-handout) { display: none !important; }
   .print-handout {
     display: block;
-    --ink: #171717;
-    --muted: #6b6b72;
-    --border: #e3e3e8;
-    --panel: #f3f3f5;
-    --paper: #fcfcfc;
+    /* Derived from the theme's ink/background so lines and fills track
+       light/dark automatically; hex fallbacks for older browsers. */
+    --print-line: #d9d9de;
+    --print-line: color-mix(in srgb, var(--ink) 16%, var(--bg));
+    --print-fill: #ececf0;
+    --print-fill: color-mix(in srgb, var(--ink) 7%, var(--bg));
     color: var(--ink);
-    background: #fff;
+    background: var(--bg);
     font-family: Geist, Inter, ui-sans-serif, system-ui, sans-serif;
   }
   .print-handout * {
@@ -1507,9 +1516,9 @@ button.recent-item:hover {
     min-width: 36px;
     height: 30px;
     padding: 0 8px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--print-line);
     border-radius: 8px;
-    background: var(--panel);
+    background: var(--print-fill);
     font-size: 12px;
     font-weight: 650;
     font-variant-numeric: tabular-nums;
@@ -1529,9 +1538,9 @@ button.recent-item:hover {
   .print-slide-page {
     flex-shrink: 0;
     padding: 5px 12px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--print-line);
     border-radius: 999px;
-    background: #fff;
+    background: var(--surface);
     font-size: 12px;
     font-weight: 550;
     font-variant-numeric: tabular-nums;
@@ -1542,7 +1551,7 @@ button.recent-item:hover {
     justify-content: space-between;
     gap: 24px;
     padding-top: 12px;
-    border-top: 1px solid #e9e9ed;
+    border-top: 1px solid var(--print-line);
     font-size: 11px;
     font-weight: 550;
     letter-spacing: 0.1em;
@@ -1558,8 +1567,11 @@ button.recent-item:hover {
     position: relative;
     overflow: hidden;
     flex-shrink: 0;
-    background: var(--paper);
-    border: 1px solid #e0e0e6;
+    /* Same background and dot grid as the canvas in the active theme. */
+    background-color: var(--bg);
+    background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+    background-size: 24px 24px;
+    border: 1px solid var(--print-line);
     border-radius: 16px;
     box-shadow:
       0 1px 2px rgb(23 23 28 / 0.05),
@@ -1577,7 +1589,7 @@ button.recent-item:hover {
     width: 100%;
     height: 100%;
     overflow: visible;
-    color: #7a7a82;
+    color: var(--muted);
     pointer-events: none;
   }
   .print-item { position: absolute; }
@@ -1596,9 +1608,9 @@ button.recent-item:hover {
     justify-content: center;
     gap: 7px;
     padding: 20px 22px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--print-line);
     border-radius: 12px;
-    background: var(--panel);
+    background: var(--print-fill);
     overflow: hidden;
     text-align: center;
   }
@@ -1607,10 +1619,10 @@ button.recent-item:hover {
     place-items: center;
     width: 46px;
     height: 46px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--print-line);
     border-radius: 50%;
-    background: #fff;
-    color: #3f3f46;
+    background: var(--surface);
+    color: var(--ink);
     box-shadow: 0 1px 3px rgb(23 23 28 / 0.08);
   }
   .print-media-kind {
