@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchLinkPreview } from "./linkPreview";
+import { FAILURE_TTL, fetchLinkPreview } from "./linkPreview";
 
 const jsonResponse = (data: unknown, ok = true) =>
   ({ ok, json: async () => ({ data }) }) as Response;
@@ -137,21 +137,38 @@ describe("fetchLinkPreview", () => {
 
   it("does not persist failures, and retries them after the TTL", async () => {
     const url = "https://example.com/post/transient";
-    const failing = vi.fn(async (): Promise<Response> => {
-      throw new Error("offline");
-    });
-    await expect(
-      fetchLinkPreview(url, failing as unknown as typeof fetch),
-    ).resolves.toBeNull();
-    // Within the TTL the failure is remembered (no second request)...
-    await expect(
-      fetchLinkPreview(url, failing as unknown as typeof fetch),
-    ).resolves.toBeNull();
-    expect(failing).toHaveBeenCalledTimes(1);
-    // ...but nothing was written to localStorage for it.
-    expect(localStorage.getItem("rtboard.linkPreviews.v1") ?? "").not.toContain(
-      url,
-    );
+    let now = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const failing = vi.fn(async (): Promise<Response> => {
+        throw new Error("offline");
+      });
+      await expect(
+        fetchLinkPreview(url, failing as unknown as typeof fetch),
+      ).resolves.toBeNull();
+      // Within the TTL the failure is remembered (no second request)...
+      now += FAILURE_TTL - 1;
+      await expect(
+        fetchLinkPreview(url, failing as unknown as typeof fetch),
+      ).resolves.toBeNull();
+      expect(failing).toHaveBeenCalledTimes(1);
+      // ...but nothing was written to localStorage for it.
+      expect(localStorage.getItem("rtboard.linkPreviews.v1") ?? "").not.toContain(
+        url,
+      );
+      // Once the TTL expires the lookup is retried — and now succeeds.
+      now += 2;
+      const succeeding = vi.fn(async () =>
+        jsonResponse({ title: "Recovered" }),
+      );
+      await expect(
+        fetchLinkPreview(url, succeeding as unknown as typeof fetch),
+      ).resolves.toEqual({ title: "Recovered" });
+      expect(succeeding).toHaveBeenCalledTimes(1);
+      expect(failing).toHaveBeenCalledTimes(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it("shares one in-flight request between concurrent lookups", async () => {

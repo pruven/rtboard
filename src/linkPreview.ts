@@ -12,7 +12,7 @@ const MAX_CONCURRENT = 4;
 // Failures are only suppressed for a while, in memory: a transient network
 // error or rate limit must not disable a link's preview forever, and a
 // failure must not be persisted where it would outlive the outage.
-const FAILURE_TTL = 15 * 60 * 1000;
+export const FAILURE_TTL = 15 * 60 * 1000;
 
 type Cache = Record<string, LinkPreview>;
 

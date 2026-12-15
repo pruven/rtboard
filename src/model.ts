@@ -176,6 +176,27 @@ export function linkItem(src: string, at: Point, title?: string): Item {
     ...(customTitle ? { titleCustom: true } : {}),
   };
 }
+/** Hostname label a link card starts with, e.g. "example.com" for "www.example.com". */
+export function linkHostTitle(src?: string): string {
+  try {
+    return new URL(src || "").hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+/**
+ * Whether a fetched page title may replace the card's text. An explicit
+ * custom title (titleCustom) never gets replaced — even if it equals the
+ * hostname. Legacy items created before the marker existed have no flag, so
+ * fall back to the old hostname check: non-empty text that is not the
+ * hostname is treated as a custom title that must survive.
+ */
+export function canAdoptPreviewTitle(
+  item: Pick<Item, "titleCustom" | "text" | "src">,
+): boolean {
+  if (item.titleCustom) return false;
+  return !item.text || item.text === linkHostTitle(item.src);
+}
 /** Keep only safe, bounded preview fields from untrusted board data. */
 export function sanitizeLinkPreview(value: unknown): LinkPreview | undefined {
   if (!value || typeof value !== "object") return undefined;
@@ -278,7 +299,10 @@ export function validateBoard(input: unknown): Board {
         i.previewFailed === true &&
         typeof i.previewFailedAt === "number" &&
         Number.isFinite(i.previewFailedAt) &&
-        i.previewFailedAt >= 0
+        i.previewFailedAt >= 0 &&
+        // A future timestamp would suppress preview retries for as long as
+        // the importer chose; treat it as absent so the retry falls due.
+        i.previewFailedAt <= Date.now()
           ? Math.round(i.previewFailedAt)
           : undefined,
       previewAutoHeight:
@@ -289,8 +313,14 @@ export function validateBoard(input: unknown): Board {
         i.previewAutoHeight <= 20000
           ? i.previewAutoHeight
           : undefined,
+      // Migrate legacy links: before the marker existed, any non-hostname
+      // text was a custom title, so record it as such on load.
       titleCustom:
-        i.kind === "link" && i.titleCustom === true ? true : undefined,
+        i.kind === "link" &&
+        (i.titleCustom === true ||
+          (i.text.trim() !== "" && i.text !== linkHostTitle(i.src)))
+          ? true
+          : undefined,
       color: colorSafe(i.color),
       stroke: colorSafe(i.stroke),
       strokeWidth: [1, 2, 3, 4, 6, 8, 12].includes(i.strokeWidth || 0)

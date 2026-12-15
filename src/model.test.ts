@@ -14,6 +14,8 @@ import {
   distributeItems,
   arrowEndpoints,
   linkItem,
+  linkHostTitle,
+  canAdoptPreviewTitle,
   connectionPoints,
   encodeShare,
   decodeShare,
@@ -189,6 +191,62 @@ describe("boards, media, and portable files", () => {
     });
     expect(validated.items[0].previewFailed).toBe(true);
     expect(validated.items[1].preview).toBeUndefined();
+  });
+  it("drops future preview failure timestamps so retries are not suppressed", () => {
+    const b = {
+      ...createBoard("Links"),
+      items: [
+        {
+          ...linkItem("https://example.com/future", { x: 0, y: 0 }),
+          previewFailed: true,
+          previewFailedAt: Date.now() + 365 * 24 * 60 * 60 * 1000,
+        },
+        {
+          ...linkItem("https://example.com/past", { x: 0, y: 200 }),
+          previewFailed: true,
+          previewFailedAt: 12345,
+        },
+      ],
+      connections: [],
+    };
+    const validated = validateBoard(b);
+    expect(validated.items[0].previewFailed).toBe(true);
+    expect(validated.items[0].previewFailedAt).toBeUndefined();
+    expect(validated.items[1].previewFailedAt).toBe(12345);
+  });
+  it("migrates legacy custom link titles to the explicit marker", () => {
+    const b = {
+      ...createBoard("Links"),
+      items: [
+        // Pre-marker custom title: non-hostname text, no flag.
+        {
+          ...linkItem("https://example.com/legacy", { x: 0, y: 0 }),
+          text: "My saved article",
+        },
+        // Unmodified card: text is exactly the hostname label.
+        linkItem("https://www.example.com/plain", { x: 0, y: 200 }),
+      ],
+      connections: [],
+    };
+    const validated = validateBoard(b);
+    expect(validated.items[0].titleCustom).toBe(true);
+    expect(validated.items[1].titleCustom).toBeUndefined();
+  });
+  it("decides preview-title adoption from the marker and legacy text", () => {
+    expect(linkHostTitle("https://www.example.com/a?b=1")).toBe("example.com");
+    expect(linkHostTitle("not a url")).toBe("");
+    const base = { src: "https://example.com/a", text: "example.com" };
+    // Automatic hostname label: the page title may take over.
+    expect(canAdoptPreviewTitle(base)).toBe(true);
+    // Explicit custom title, even equal to the hostname: never replaced.
+    expect(
+      canAdoptPreviewTitle({ ...base, titleCustom: true }),
+    ).toBe(false);
+    // Legacy custom title without the marker: treated as custom.
+    expect(
+      canAdoptPreviewTitle({ ...base, text: "My saved article" }),
+    ).toBe(false);
+    expect(canAdoptPreviewTitle({ ...base, text: "" })).toBe(true);
   });
   it("embeds the preview image in shared HTML", () => {
     const b = {

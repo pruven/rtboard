@@ -94,6 +94,7 @@ import {
   drawingConnectorPath,
   updateArrowBindings,
   validateBoard,
+  canAdoptPreviewTitle,
   download,
   shareHtml,
   packageBoard,
@@ -117,7 +118,7 @@ import { subscribeToWorkspaceSaves } from "./tabSync";
 import { exportPng } from "./exportPng";
 import { ImageCropper } from "./ImageCropper";
 import { BookmarkCard } from "./BookmarkCard";
-import { fetchLinkPreview, forgetLinkPreviewImage } from "./linkPreview";
+import { FAILURE_TTL, fetchLinkPreview, forgetLinkPreviewImage } from "./linkPreview";
 import { CommandPalette } from "./CommandPalette";
 import type { PaletteCommand } from "./CommandPalette";
 import { MAX_MEDIA_BYTES } from "./media";
@@ -375,15 +376,15 @@ export default function App({ initial }: { initial?: Workspace }) {
   // Fetch Open Graph previews for plain (non-embed) links that do not have
   // one yet. Results are patched onto the item without a history entry, so
   // undo keeps referring to the paste/import that added the link. Failures
-  // are timestamped and retried after 15 minutes (matching the preview
-  // cache TTL), so a transient outage does not disable previews for good.
+  // are timestamped and retried after FAILURE_TTL (the preview cache TTL),
+  // so a transient outage does not disable previews for good.
   useEffect(() => {
     if (gallery) return;
     let cancelled = false;
     for (const item of board.items) {
       const failureFresh =
         item.previewFailed &&
-        Date.now() - (item.previewFailedAt ?? 0) < 15 * 60 * 1000;
+        Date.now() - (item.previewFailedAt ?? 0) < FAILURE_TTL;
       if (
         item.kind !== "link" ||
         !item.src ||
@@ -401,8 +402,7 @@ export default function App({ initial }: { initial?: Workspace }) {
           currentItem.src !== src ||
           currentItem.preview ||
           (currentItem.previewFailed &&
-            Date.now() - (currentItem.previewFailedAt ?? 0) <
-              15 * 60 * 1000)
+            Date.now() - (currentItem.previewFailedAt ?? 0) < FAILURE_TTL)
         )
           return;
         if (!preview) {
@@ -427,8 +427,9 @@ export default function App({ initial }: { initial?: Workspace }) {
           preview,
           previewFailed: undefined,
           previewFailedAt: undefined,
-          // Adopt the page title unless the user explicitly titled the link.
-          ...(preview.title && !currentItem.titleCustom
+          // Adopt the page title unless the user titled the link (explicit
+          // marker, or legacy non-hostname text — see canAdoptPreviewTitle).
+          ...(preview.title && canAdoptPreviewTitle(currentItem)
             ? { text: preview.title }
             : {}),
           ...(preview.image && currentItem.h === 130

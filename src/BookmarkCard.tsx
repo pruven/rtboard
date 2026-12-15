@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowUpRight, Link2 } from "lucide-react";
-import type { Item } from "./model";
+import { canAdoptPreviewTitle, type Item } from "./model";
 
 /**
  * Card shown for a pasted link that has no embed player. Before its Open
@@ -20,10 +20,10 @@ export function BookmarkCard({
   const preview = item.preview;
   const image = preview?.image && !imageBroken ? preview.image : undefined;
   // The page title replaces the automatic hostname label, but a title the
-  // user explicitly gave the link (titleCustom) always stays on top — even
-  // when the custom title happens to equal the hostname.
+  // user gave the link (titleCustom, or legacy non-hostname text) always
+  // stays on top — even when the custom title happens to equal the hostname.
   const title =
-    preview?.title && !item.titleCustom ? preview.title : item.text;
+    preview?.title && canAdoptPreviewTitle(item) ? preview.title : item.text;
   // Known image dimensions let the card reserve the image's natural aspect
   // ratio (no layout shift, no squashed crop). Wide images cover the frame;
   // tall/portrait ones contain so faces and text are not cut off.

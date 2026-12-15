@@ -1964,6 +1964,30 @@ describe("link previews", () => {
     expect(screen.queryByText("Site title")).toBeNull();
   });
 
+  it("keeps a legacy custom title that predates the titleCustom marker", async () => {
+    // Boards saved before the marker existed have non-hostname text but no
+    // flag; the fetched page title must still not replace it.
+    vi.stubGlobal(
+      "fetch",
+      stubPreviewFetch({
+        title: "Site title",
+        image: { url: "https://cdn.example.com/og3.jpg" },
+      }),
+    );
+    render(
+      <App
+        initial={withLink("https://example.com/legacy-title", {
+          text: "My saved link",
+        })}
+      />,
+    );
+    await waitFor(() =>
+      expect(document.querySelector(".bookmark-image")).toBeTruthy(),
+    );
+    expect(screen.getByText("My saved link")).toBeTruthy();
+    expect(screen.queryByText("Site title")).toBeNull();
+  });
+
   it("keeps the plain bookmark when the preview request fails", async () => {
     const fetcher = vi.fn(async (): Promise<Response> => {
       throw new Error("offline");
@@ -2089,5 +2113,24 @@ describe("link previews", () => {
       expect(container.querySelector(".bookmark-image")).toBeTruthy(),
     );
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a link whose preview failure is still fresh", async () => {
+    const fetcher = stubPreviewFetch({
+      title: "Too soon",
+      image: { url: "https://cdn.example.com/too-soon.jpg" },
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { container } = render(
+      <App
+        initial={withLink("https://example.com/still-suppressed", {
+          previewFailed: true,
+          previewFailedAt: Date.now(),
+        })}
+      />,
+    );
+    expect(await screen.findByText("Open link")).toBeTruthy();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(container.querySelector(".bookmark-image")).toBeNull();
   });
 });

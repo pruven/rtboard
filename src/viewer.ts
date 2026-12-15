@@ -114,6 +114,20 @@ function viewer() {
         el.style.display = "flex";
         el.style.flexDirection = "column";
         el.style.overflow = "hidden";
+        // Inline copy of canAdoptPreviewTitle (this function is serialized
+        // into exports and cannot reference module scope): a fetched page
+        // title replaces only the automatic hostname label, never a custom
+        // or legacy non-hostname title.
+        let hostTitle = "";
+        try {
+          hostTitle = new URL(i.src || "").hostname.replace(/^www\./, "");
+        } catch {}
+        const label =
+          i.preview?.title &&
+          !i.titleCustom &&
+          (!i.text || i.text === hostTitle)
+            ? i.preview.title
+            : i.text;
         if (i.preview?.image) {
           const img = document.createElement("img");
           img.src = i.preview.image;
@@ -135,6 +149,7 @@ function viewer() {
           imageLink.href = i.src;
           imageLink.target = "_blank";
           imageLink.rel = "noopener";
+          imageLink.setAttribute("aria-label", "Open " + label);
           imageLink.style.cssText =
             "display:block;flex:none;line-height:0;margin-bottom:12px";
           imageLink.append(img);
@@ -157,8 +172,7 @@ function viewer() {
         a.rel = "noopener";
         a.style.cssText =
           "flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis";
-        a.textContent =
-          (i.preview?.title && !i.titleCustom ? i.preview.title : i.text) + " ↗";
+        a.textContent = label + " ↗";
         el.append(a);
       }
       const a = document.createElement("a");
