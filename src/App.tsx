@@ -91,7 +91,7 @@ import {
 } from "./model";
 import { createFrame, emptyFrameSize, framePadding, frameContents, slideCamera } from "./frames";
 import { canvasFont, shapePaths, sketchPath, penPath } from "./sketch";
-import { readLegacy, readWorkspace, saveWorkspace, readRecentBoards, recordRecentBoard, removeRecentBoard } from "./storage";
+import { readLegacy, readWorkspaceStrict, saveWorkspace, readRecentBoards, recordRecentBoard, removeRecentBoard } from "./storage";
 import { subscribeToWorkspaceSaves } from "./tabSync";
 import { exportPng } from "./exportPng";
 import { ImageCropper } from "./ImageCropper";
@@ -245,7 +245,16 @@ export default function App({ initial }: { initial?: Workspace }) {
     syncedWorkspace = useRef(workspace),
     tabConflictRef = useRef(false),
     tabSyncQueue = useRef<Promise<void>>(Promise.resolve()),
-    tabSyncGeneration = useRef(0);
+    tabSyncGeneration = useRef(0),
+    // The other tab's version held behind a conflict banner. It is the
+    // only copy (`pendingRemoteOnlyCopy`) when an in-flight save here had
+    // already overwritten storage by the time the user chooses Reload.
+    pendingRemoteWorkspace = useRef<Workspace | null>(null),
+    pendingRemoteOnlyCopy = useRef(false),
+    // When each autosaved snapshot was taken, keyed by the snapshot object
+    // itself. Compared against a remote message's savedAt to tell a stale
+    // in-flight save from a genuinely newer local one.
+    saveSnapshotTimes = useRef(new WeakMap<Workspace, number>());
   current.current = board;
   selection.current = selected;
   camera.current = { offset, zoom };
@@ -299,6 +308,7 @@ export default function App({ initial }: { initial?: Workspace }) {
     if (tabConflict) return;
     setSaved("Saving…");
     const snapshot = workspace;
+    saveSnapshotTimes.current.set(snapshot, Date.now());
     const timer = setTimeout(() => {
       void saveWorkspace(snapshot)
         .then(() => {
@@ -319,11 +329,15 @@ export default function App({ initial }: { initial?: Workspace }) {
   // one would write the stale version back over the other tab's save.
   const adoptRemoteWorkspace = (latest: Workspace) => {
     const local = workspaceRef.current;
-    const active = local.boards.some((b) => b.id === local.active)
+    // Keep this tab's open board only if it still exists in the adopted
+    // workspace; the other tab may have deleted it.
+    const active = latest.boards.some((b) => b.id === local.active)
       ? local.active
       : latest.boards.some((b) => b.id === latest.active)
         ? latest.active
         : latest.boards[0]?.id || "";
+    pendingRemoteWorkspace.current = null;
+    pendingRemoteOnlyCopy.current = false;
     const adopted: Workspace = {
       boards: latest.boards.map((b) => updateArrowBindings(b, true)),
       active,
@@ -344,7 +358,7 @@ export default function App({ initial }: { initial?: Workspace }) {
   };
   useEffect(() => {
     let cancelled = false;
-    const unsubscribe = subscribeToWorkspaceSaves(() => {
+    const unsubscribe = subscribeToWorkspaceSaves((message) => {
       const generation = tabSyncGeneration.current;
       // Serialize notifications: each one re-reads storage when it runs,
       // so a queued notification observes the newest save, never a stale
@@ -354,13 +368,56 @@ export default function App({ initial }: { initial?: Workspace }) {
           if (cancelled || tabConflictRef.current) return;
           if (generation !== tabSyncGeneration.current) return;
           const syncedAtStart = syncedWorkspace.current;
-          const latest = await readWorkspace();
+          // Abort on a failed read: an unreadable store must never be
+          // mistaken for an empty workspace and adopted over this tab.
+          let latest: Workspace;
+          try {
+            latest = await readWorkspaceStrict();
+          } catch {
+            return;
+          }
           if (cancelled || tabConflictRef.current) return;
           if (generation !== tabSyncGeneration.current) return;
-          // This tab saved (or adopted) while the read was in flight; that
-          // newer state supersedes the snapshot just read.
-          if (syncedWorkspace.current !== syncedAtStart) return;
-          const synced = syncedWorkspace.current;
+          let synced = syncedWorkspace.current;
+          let remoteOnlyCopy = false;
+          if (synced !== syncedAtStart) {
+            // A local save completed while the read was in flight. Its
+            // completion alone does not prove it is newer than the remote
+            // save: the snapshot may have been taken before the other tab
+            // saved (message.savedAt), and storage order follows when
+            // each put was issued, not when promises settle here. Re-read
+            // now that the save has settled and reconcile against what
+            // storage actually holds, instead of discarding either side.
+            const firstRead = latest;
+            let storedNow: Workspace;
+            try {
+              storedNow = await readWorkspaceStrict();
+            } catch {
+              return;
+            }
+            if (cancelled || tabConflictRef.current) return;
+            if (generation !== tabSyncGeneration.current) return;
+            synced = syncedWorkspace.current;
+            const snapshotAt = saveSnapshotTimes.current.get(synced) ?? 0;
+            if (
+              sameBoards(storedNow.boards, synced.boards) &&
+              !sameBoards(firstRead.boards, syncedAtStart.boards) &&
+              !sameBoards(firstRead.boards, synced.boards) &&
+              snapshotAt <= message.savedAt
+            ) {
+              // Storage now holds the just-saved snapshot, but that
+              // snapshot predates the remote save, so the in-flight save
+              // overwrote the other tab's version. The first read captured
+              // the remote workspace before that landing; reconcile
+              // against it (Reload later adopts this held copy, since
+              // storage no longer contains it).
+              latest = firstRead;
+              synced = syncedAtStart;
+              remoteOnlyCopy = true;
+            } else {
+              latest = storedNow;
+            }
+          }
           // The other tab saved exactly what this tab last synced (for
           // example its mount-time autosave): nothing diverged, and any
           // pending local edits are still ahead of both copies.
@@ -369,6 +426,8 @@ export default function App({ initial }: { initial?: Workspace }) {
             presentationActive.current ||
             !sameBoards(workspaceRef.current.boards, synced.boards);
           if (dirty) {
+            pendingRemoteWorkspace.current = latest;
+            pendingRemoteOnlyCopy.current = remoteOnlyCopy;
             tabConflictRef.current = true;
             setTabConflict(true);
             return;
@@ -385,7 +444,25 @@ export default function App({ initial }: { initial?: Workspace }) {
   }, [toast]);
   const reloadFromOtherTab = async () => {
     tabSyncGeneration.current += 1;
-    const latest = await readWorkspace();
+    // Prefer the held copy only when an in-flight save here overwrote
+    // storage before the user chose; otherwise storage may hold an even
+    // newer save from the other tab, so re-read it. A failed read keeps
+    // the conflict (and paused autosave) in place rather than adopting
+    // an empty workspace, falling back to the held copy when there is one.
+    let latest: Workspace | null = null;
+    if (pendingRemoteWorkspace.current && pendingRemoteOnlyCopy.current) {
+      latest = pendingRemoteWorkspace.current;
+    } else {
+      try {
+        latest = await readWorkspaceStrict();
+      } catch {
+        latest = pendingRemoteWorkspace.current;
+      }
+    }
+    if (!latest) {
+      toast("Couldn't read the latest version. Your changes are kept and autosave stays paused.");
+      return;
+    }
     tabConflictRef.current = false;
     setTabConflict(false);
     adoptRemoteWorkspace(latest);
@@ -393,6 +470,8 @@ export default function App({ initial }: { initial?: Workspace }) {
   };
   const keepMyChanges = () => {
     tabSyncGeneration.current += 1;
+    pendingRemoteWorkspace.current = null;
+    pendingRemoteOnlyCopy.current = false;
     tabConflictRef.current = false;
     setTabConflict(false);
     toast("Keeping your changes. This tab will save over the other tab's version.");

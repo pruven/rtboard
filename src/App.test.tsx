@@ -1408,4 +1408,53 @@ describe("multi-tab sync guard", () => {
     expect((screen.getByLabelText("Board name") as HTMLInputElement).value).toBe("Remote title");
     otherTab.close();
   });
+
+  it("does not keep this tab's deleted board open when the other tab saves without it", async () => {
+    const alpha = createBoard("Alpha");
+    const beta = createBoard("Beta");
+    const initial: Workspace = { boards: [alpha, beta], active: alpha.id };
+    const otherTab = new FakeBroadcastChannel(workspaceSyncChannel);
+    render(<App initial={initial} />);
+
+    // The other tab's workspace no longer contains the board this tab has
+    // open (Alpha); its active board is Beta.
+    remoteSave(otherTab, beta);
+
+    await waitFor(() =>
+      expect((screen.getByLabelText("Board name") as HTMLInputElement).value).toBe("Remote title"),
+    );
+    // Adopting must not retain Alpha's id as active: the autosave of the
+    // adopted workspace points at Beta, the remote active board.
+    await waitFor(() => {
+      const stored = JSON.parse(localStorage.getItem(storageKey)!);
+      expect(stored.active).toBe(beta.id);
+      expect(stored.boards.map((b: Board) => b.id)).toEqual([beta.id]);
+    });
+    otherTab.close();
+  });
+
+  it("ignores a save notification it cannot read, keeping its own boards", async () => {
+    const initial = seed();
+    const otherTab = new FakeBroadcastChannel(workspaceSyncChannel);
+    render(<App initial={initial} />);
+
+    // Writes still land, but reads fail: reconciling the notification
+    // must abort instead of adopting an empty workspace.
+    vi.stubGlobal("localStorage", {
+      getItem: () => { throw new Error("blocked"); },
+      setItem: localStorage.setItem.bind(localStorage),
+      removeItem: localStorage.removeItem.bind(localStorage),
+    });
+    remoteSave(otherTab, initial.boards[0]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+
+    expect(screen.queryByText("From other tab")).toBeNull();
+    expect(screen.queryByText(/Updated in another tab/)).toBeNull();
+    expect((screen.getByLabelText("Board name") as HTMLInputElement).value).toBe(
+      initial.boards[0].name,
+    );
+    otherTab.close();
+  });
 });

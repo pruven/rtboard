@@ -129,6 +129,7 @@ describe("saveWorkspace broadcasting", () => {
       expect.objectContaining({
         type: "workspace-saved",
         senderId: sync.currentTabId(),
+        savedAt: expect.any(Number),
       }),
     ]);
 

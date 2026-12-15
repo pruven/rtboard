@@ -1,11 +1,15 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createBoard } from "./model";
 import {
   recentBoardLimit,
   recentBoardsKey,
   readRecentBoards,
+  readWorkspace,
+  readWorkspaceStrict,
   recordRecentBoard,
   removeRecentBoard,
+  storageKey,
 } from "./storage";
 
 beforeEach(() => {
@@ -78,5 +82,52 @@ describe("recent boards", () => {
     expect(fresh.recordRecentBoard("a")).toEqual(["a"]);
     expect(fresh.recordRecentBoard("b")).toEqual(["b", "a"]);
     expect(fresh.readRecentBoards()).toEqual(["b", "a"]);
+  });
+});
+
+// Minimal IndexedDB that opens successfully but holds no workspace.
+function stubEmptyIndexedDB() {
+  const makeRequest = (result?: unknown) => {
+    const request: Record<string, unknown> = { result };
+    queueMicrotask(() => {
+      (request.onsuccess as (() => void) | undefined)?.();
+    });
+    return request;
+  };
+  const db = {
+    transaction: () => ({
+      objectStore: () => ({ get: () => makeRequest(undefined) }),
+    }),
+    close: () => {},
+  };
+  vi.stubGlobal("indexedDB", {
+    open: () => makeRequest(db),
+  });
+}
+
+describe("readWorkspaceStrict", () => {
+  it("resolves an empty workspace when storage reads successfully but holds nothing", async () => {
+    stubEmptyIndexedDB();
+    await expect(readWorkspaceStrict()).resolves.toEqual({ boards: [], active: "" });
+  });
+
+  it("falls back to the localStorage workspace when IndexedDB is unavailable", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    const board = createBoard("Legacy board");
+    localStorage.setItem(storageKey, JSON.stringify({ boards: [board], active: board.id }));
+    const workspace = await readWorkspaceStrict();
+    expect(workspace.active).toBe(board.id);
+    expect(workspace.boards[0]).toMatchObject({ id: board.id, name: "Legacy board" });
+  });
+
+  it("rejects when neither store can be read, while readWorkspace still falls back to empty", async () => {
+    vi.stubGlobal("indexedDB", undefined);
+    vi.stubGlobal("localStorage", {
+      getItem: () => { throw new Error("blocked"); },
+      setItem: () => {},
+      removeItem: () => {},
+    });
+    await expect(readWorkspaceStrict()).rejects.toThrow("blocked");
+    await expect(readWorkspace()).resolves.toEqual({ boards: [], active: "" });
   });
 });

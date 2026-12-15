@@ -1116,7 +1116,10 @@ button.recent-item:hover {
 @media (max-width: 650px) {
   .tab-conflict {
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
+  }
+  .tab-conflict-actions {
+    flex-wrap: wrap;
   }
 }
 .toast {
