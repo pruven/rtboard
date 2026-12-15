@@ -50,7 +50,9 @@ import {
   FilePlus2,
   FolderOpen,
   Upload,
+  Printer,
 } from "lucide-react";
+import { flushSync } from "react-dom";
 import {
   type Board,
   type Workspace,
@@ -89,7 +91,7 @@ import {
   encodeShare,
   decodeShare,
 } from "./model";
-import { createFrame, emptyFrameSize, framePadding, frameContents, slideCamera } from "./frames";
+import { createFrame, emptyFrameSize, framePadding, frameContents, printPage, printScale, slideCamera, slideItems } from "./frames";
 import {
   MINIMAP_HEIGHT,
   MINIMAP_WIDTH,
@@ -192,6 +194,10 @@ export default function App({ initial }: { initial?: Workspace }) {
     [tabConflict, setTabConflict] = useState(false);
   const [framesOpen, setFramesOpen] = useState(false);
   const [slideIndex, setSlideIndex] = useState<number | null>(null);
+  // The print handout is mounted only for the duration of a print, so the
+  // screen canvas never carries a duplicate copy of every slide.
+  const [printingHandout, setPrintingHandout] = useState(false);
+  const printTitle = useRef<string | null>(null);
   const savedCamera = useRef<{ offset: Point; zoom: number } | null>(null);
   const recentBoards = recentIds
     .map((id) => workspace.boards.find((b) => b.id === id))
@@ -639,6 +645,56 @@ export default function App({ initial }: { initial?: Workspace }) {
     savedCamera.current = null;
     requestAnimationFrame(() => document.getElementById("present-slides")?.focus());
   };
+  const restorePrintTitle = () => {
+    if (printTitle.current !== null) {
+      document.title = printTitle.current;
+      printTitle.current = null;
+    }
+  };
+  // Print/PDF handout: mount a static copy of every slide, then open the
+  // browser print dialog (where the user can save as PDF). The print
+  // stylesheet shows one slide per page; `afterprint` unmounts it again.
+  const startPrint = () => {
+    if (presenting) return;
+    if (!frames.length) {
+      toast("Add a frame to print a handout.");
+      return;
+    }
+    cancelGesture();
+    setEditing(null);
+    setInteracting(null);
+    setMenu(false);
+    setModal(null);
+    setContext(null);
+    setSearchOpen(false);
+    setSearch("");
+    if (printingHandout) {
+      // Already mounted (an earlier `afterprint` never arrived): just print.
+      window.print();
+      return;
+    }
+    printTitle.current = document.title;
+    document.title = `${board.name} handout`;
+    try {
+      flushSync(() => {
+        setEditing(null);
+        setPrintingHandout(true);
+      });
+      window.print();
+    } catch {
+      setPrintingHandout(false);
+      restorePrintTitle();
+      toast("Printing is unavailable in this browser.");
+    }
+  };
+  useEffect(() => {
+    const done = () => {
+      setPrintingHandout(false);
+      restorePrintTitle();
+    };
+    window.addEventListener("afterprint", done);
+    return () => window.removeEventListener("afterprint", done);
+  }, []);
   useEffect(() => {
     const fullscreenChange = () => {
       if (fullscreenTarget.current && !fullscreenTarget.current.contains(document.fullscreenElement)) {
@@ -1592,6 +1648,11 @@ export default function App({ initial }: { initial?: Workspace }) {
         chooseTool("select");
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && !gallery && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        startPrint();
+        return;
+      }
       if (
         (e.target as HTMLElement)?.closest?.(
           "input,textarea,select,[contenteditable]",
@@ -1966,7 +2027,7 @@ export default function App({ initial }: { initial?: Workspace }) {
   ] as const;
   const effectiveTool = tool === "hand" || space || preview?.kind === "pan" ? "hand" : tool;
   return (
-    <div className="app">
+    <div className={`app${printingHandout ? " printing-handout" : ""}`}>
       <header className="topbar" inert={presenting}>
         <button
           className="wordmark"
@@ -2875,6 +2936,7 @@ export default function App({ initial }: { initial?: Workspace }) {
           {!presenting && <div className="frame-actions" data-ui>
             <button aria-label="Frames" aria-expanded={framesOpen} className={framesOpen ? "active" : ""} onClick={() => setFramesOpen(!framesOpen)}><Frame size={17} /> Frames{frames.length > 0 && ` · ${frames.length}`}</button>
             <button id="present-slides" aria-label="Present slides" disabled={!frames.length} onClick={startPresentation}><Play size={16} /> Present</button>
+            <button aria-label="Print handout" title="Print or save slides as PDF — one slide per page" disabled={!frames.length} onClick={startPrint}><Printer size={16} /> Print</button>
           </div>}
           {framesOpen && !presenting && <aside className="frames-panel" data-ui aria-label="Slides">
             <div className="frames-heading"><strong>Frames</strong><button aria-label="Close frames" onClick={() => setFramesOpen(false)}><X size={16} /></button></div>
@@ -3155,6 +3217,10 @@ export default function App({ initial }: { initial?: Workspace }) {
               Export as PNG…
               <small>High-resolution image of the whole board</small>
             </button>
+            <button role="menuitem" disabled={!frames.length} onClick={() => { setMenu(false); startPrint(); }}>
+              Print / PDF handout <kbd>⌘P</kbd>
+              <small>One slide per page, in frame order</small>
+            </button>
             <hr />
             <button role="menuitem" onClick={() => void setupBackup()}>
               {backup
@@ -3428,6 +3494,7 @@ export default function App({ initial }: { initial?: Workspace }) {
                     ["Save board", "⌘ / Ctrl S"],
                     ["Back to 100%", "⌘ / Ctrl 0"],
                     ["Fit to content", "⌘ / Ctrl 1"],
+                    ["Print handout (one slide per page)", "⌘ / Ctrl P"],
                     ["Nudge selection", "Arrow keys"],
                     ["Nudge by 10", "Shift + arrows"],
                     ["Delete selection", "Delete / Backspace"],
@@ -3523,6 +3590,126 @@ export default function App({ initial }: { initial?: Workspace }) {
         <div className="toast" role="status">
           {busy ? "Preparing export…" : notice}
         </div>
+      )}
+      {printingHandout && (
+        <section className="print-handout" aria-label={`${board.name} handout`}>
+          {frames.map((frame, index) => {
+            const items = slideItems(board.items, frame);
+            const ids = new Set(items.map((i) => i.id));
+            // Reserve room for the slide heading above the frame.
+            const scale = printScale(frame, { w: printPage.w, h: printPage.h - 46 });
+            const markerId = `print-arrow-${frame.id}`;
+            const markers = (value: ConnectorArrowheads | undefined) => {
+              const mode = connectorArrowheads(value);
+              return {
+                markerStart: mode === "both" ? `url(#${markerId})` : undefined,
+                markerEnd: mode !== "none" ? `url(#${markerId})` : undefined,
+              };
+            };
+            return (
+              <article className="print-slide" key={frame.id} data-frame-id={frame.id}>
+                <header className="print-slide-heading" style={{ width: frame.w * scale }}>
+                  <span>{index + 1} · {frame.text || `Slide ${index + 1}`}</span>
+                  <span>{index + 1} / {frames.length}</span>
+                </header>
+                <div className="print-slide-frame" style={{ width: frame.w * scale, height: frame.h * scale }}>
+                  <div
+                    className="print-slide-world"
+                    style={{ width: frame.w, height: frame.h, transform: `scale(${scale})` }}
+                  >
+                    <svg
+                      className="print-connections"
+                      viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`}
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <marker id={markerId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                          <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="context-stroke" strokeOpacity="1" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </marker>
+                      </defs>
+                      {board.connections.filter((c) => ids.has(c.from) && ids.has(c.to)).map((c) => {
+                        const a = board.items.find((i) => i.id === c.from),
+                          b = board.items.find((i) => i.id === c.to);
+                        if (!a || !b) return null;
+                        const p = connectionGeometry(a, b, c.route);
+                        return (
+                          <g key={c.id}>
+                            <path d={sketchPath(p.d, c.id)} fill="none" className="connector-line" />
+                            <path d={p.d} fill="none" stroke="currentColor" strokeOpacity="0" {...markers(c.arrowheads)} />
+                          </g>
+                        );
+                      })}
+                    </svg>
+                    {items.map((i) => (
+                      <div
+                        key={i.id}
+                        data-print-item-id={i.id}
+                        className={`print-item item-${i.kind}`}
+                        style={{
+                          left: i.x - frame.x,
+                          top: i.y - frame.y,
+                          width: i.w,
+                          height: i.h,
+                          ...textStyle(i),
+                          ...(i.kind === "note" || i.kind === "shape"
+                            ? {
+                                background: i.kind === "note" ? i.color : "transparent",
+                                borderRadius: i.shape === "ellipse" ? "50%" : 4,
+                              }
+                            : {}),
+                          ...(i.kind === "drawing" ? { color: i.stroke || "var(--ink)" } : {}),
+                        }}
+                      >
+                        {i.kind === "shape" && (
+                          <svg className="sketch-shape" viewBox={`0 0 ${i.w} ${i.h}`} preserveAspectRatio="none" aria-hidden="true">
+                            {shapePaths(i).map((p, n) => <path key={n} d={p.d} fill={p.fill || "none"} stroke={p.stroke} strokeWidth={p.strokeWidth} strokeLinecap="round" strokeLinejoin="round" />)}
+                          </svg>
+                        )}
+                        {i.kind === "image" && (
+                          <img src={i.src} alt={i.text} width={i.w} height={i.h} draggable={false} />
+                        )}
+                        {["text", "note", "shape"].includes(i.kind) && <div className="card-text">{i.text}</div>}
+                        {i.kind === "drawing" && (
+                          <svg viewBox={`0 0 ${i.w} ${i.h}`} preserveAspectRatio="none" aria-hidden="true">
+                            {i.arrow && i.points && i.points.length > 1 ? (
+                              <>
+                                <path
+                                  d={sketchPath(drawingConnectorPath(i, board.items, true).d, i.id, i.strokeWidth)}
+                                  fill="none" stroke="currentColor" strokeWidth={i.strokeWidth || 2}
+                                  strokeLinecap="round" strokeLinejoin="round"
+                                />
+                                <path d={drawingConnectorPath(i, board.items, true).d} fill="none" stroke="currentColor" strokeOpacity="0"
+                                  strokeWidth={i.strokeWidth || 2} {...markers(i.arrowheads)} />
+                              </>
+                            ) : (
+                              <path
+                                d={penPath(i.points)}
+                                fill="none" stroke="currentColor" strokeWidth={i.strokeWidth || 2}
+                                strokeLinecap="round" strokeLinejoin="round"
+                              />
+                            )}
+                          </svg>
+                        )}
+                        {["link", "video", "audio"].includes(i.kind) && (
+                          <div className="print-media-tile">
+                            <span>{i.kind === "link" ? "Link" : i.kind === "video" ? "Video" : "Audio"}</span>
+                            <strong>{i.text}</strong>
+                            {i.src && (
+                              <span className="print-media-src">
+                                {i.src.startsWith("data:") ? "Media attachment" : i.src}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </section>
       )}
       <input
         ref={files}
