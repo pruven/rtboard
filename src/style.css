@@ -1460,10 +1460,11 @@ button.recent-item:hover {
   .app.printing-handout > :not(.print-handout) { display: none !important; }
   .print-handout {
     display: block;
-    --ink: #141414;
-    --muted: #525252;
-    --border: #d4d4d4;
-    --panel: #f4f4f4;
+    --ink: #171717;
+    --muted: #6b6b72;
+    --border: #e3e3e8;
+    --panel: #f3f3f5;
+    --paper: #fcfcfc;
     color: var(--ink);
     background: #fff;
     font-family: Geist, Inter, ui-sans-serif, system-ui, sans-serif;
@@ -1475,21 +1476,80 @@ button.recent-item:hover {
   .print-slide {
     break-after: page;
     page-break-after: always;
+    /* Sized to the printable height (A4 landscape minus 10mm margins,
+       less a safety gap) so heading, slide and footer distribute evenly
+       across the page instead of clustering at the top. */
+    height: 189mm;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: space-between;
     overflow: hidden;
   }
   .print-slide:last-child { break-after: auto; page-break-after: auto; }
   .print-slide-heading {
     display: flex;
+    align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding-bottom: 12px;
-    font-size: 13px;
+    gap: 24px;
+    padding-bottom: 14px;
+  }
+  .print-slide-heading-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .print-slide-index {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    min-width: 36px;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    font-size: 12px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em;
+    color: var(--ink);
+  }
+  .print-slide-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    line-height: 1.2;
+    color: var(--ink);
+  }
+  .print-slide-page {
+    flex-shrink: 0;
+    padding: 5px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: #fff;
+    font-size: 12px;
+    font-weight: 550;
+    font-variant-numeric: tabular-nums;
     color: var(--muted);
   }
-  .print-slide-heading span:first-child {
+  .print-slide-footer {
+    display: flex;
+    justify-content: space-between;
+    gap: 24px;
+    padding-top: 12px;
+    border-top: 1px solid #e9e9ed;
+    font-size: 11px;
+    font-weight: 550;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .print-slide-board {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1498,7 +1558,12 @@ button.recent-item:hover {
     position: relative;
     overflow: hidden;
     flex-shrink: 0;
-    background: #fff;
+    background: var(--paper);
+    border: 1px solid #e0e0e6;
+    border-radius: 16px;
+    box-shadow:
+      0 1px 2px rgb(23 23 28 / 0.05),
+      0 16px 40px rgb(23 23 28 / 0.09);
   }
   .print-slide-world {
     position: absolute;
@@ -1512,7 +1577,7 @@ button.recent-item:hover {
     width: 100%;
     height: 100%;
     overflow: visible;
-    color: #666;
+    color: #7a7a82;
     pointer-events: none;
   }
   .print-item { position: absolute; }
@@ -1521,32 +1586,50 @@ button.recent-item:hover {
     height: 100%;
     object-fit: cover;
     display: block;
+    border-radius: 10px;
   }
   .print-media-tile {
     height: 100%;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: center;
     justify-content: center;
-    gap: 4px;
-    padding: 18px;
+    gap: 7px;
+    padding: 20px 22px;
     border: 1px solid var(--border);
-    border-radius: 4px;
+    border-radius: 12px;
     background: var(--panel);
     overflow: hidden;
+    text-align: center;
   }
-  .print-media-tile > span:first-child {
+  .print-media-icon {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: #fff;
+    color: #3f3f46;
+    box-shadow: 0 1px 3px rgb(23 23 28 / 0.08);
+  }
+  .print-media-kind {
     font-size: 11px;
-    letter-spacing: 0.08em;
+    font-weight: 650;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--muted);
   }
   .print-media-tile strong {
-    font-weight: 600;
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 1.35;
     overflow-wrap: anywhere;
   }
   .print-media-src {
-    font-size: 13px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.45;
     color: var(--muted);
     overflow-wrap: anywhere;
   }

@@ -51,6 +51,7 @@ import {
   FolderOpen,
   Upload,
   Printer,
+  Music,
 } from "lucide-react";
 import { flushSync } from "react-dom";
 import {
@@ -3596,8 +3597,8 @@ export default function App({ initial }: { initial?: Workspace }) {
           {frames.map((frame, index) => {
             const items = slideItems(board.items, frame);
             const ids = new Set(items.map((i) => i.id));
-            // Reserve room for the slide heading above the frame.
-            const scale = printScale(frame, { w: printPage.w, h: printPage.h - 46 });
+            // Reserve room for the slide heading and footer around the frame.
+            const scale = printScale(frame, { w: printPage.w, h: printPage.h - 96 });
             const markerId = `print-arrow-${frame.id}`;
             const markers = (value: ConnectorArrowheads | undefined) => {
               const mode = connectorArrowheads(value);
@@ -3609,8 +3610,13 @@ export default function App({ initial }: { initial?: Workspace }) {
             return (
               <article className="print-slide" key={frame.id} data-frame-id={frame.id}>
                 <header className="print-slide-heading" style={{ width: frame.w * scale }}>
-                  <span>{index + 1} · {frame.text || `Slide ${index + 1}`}</span>
-                  <span>{index + 1} / {frames.length}</span>
+                  <div className="print-slide-heading-main">
+                    <span className="print-slide-index">{String(index + 1).padStart(2, "0")}</span>
+                    <span className="print-slide-title">{frame.text || `Slide ${index + 1}`}</span>
+                  </div>
+                  <span className="print-slide-page">
+                    {index + 1} / {frames.length}
+                  </span>
                 </header>
                 <div className="print-slide-frame" style={{ width: frame.w * scale, height: frame.h * scale }}>
                   <div
@@ -3693,7 +3699,18 @@ export default function App({ initial }: { initial?: Workspace }) {
                         )}
                         {["link", "video", "audio"].includes(i.kind) && (
                           <div className="print-media-tile">
-                            <span>{i.kind === "link" ? "Link" : i.kind === "video" ? "Video" : "Audio"}</span>
+                            <span className="print-media-icon">
+                              {i.kind === "video" ? (
+                                <Play size={20} strokeWidth={1.8} />
+                              ) : i.kind === "audio" ? (
+                                <Music size={20} strokeWidth={1.8} />
+                              ) : (
+                                <Link2 size={20} strokeWidth={1.8} />
+                              )}
+                            </span>
+                            <span className="print-media-kind">
+                              {i.kind === "link" ? "Link" : i.kind === "video" ? "Video" : "Audio"}
+                            </span>
                             <strong>{i.text}</strong>
                             {i.src && (
                               <span className="print-media-src">
@@ -3706,6 +3723,16 @@ export default function App({ initial }: { initial?: Workspace }) {
                     ))}
                   </div>
                 </div>
+                <footer className="print-slide-footer" style={{ width: frame.w * scale }}>
+                  <span className="print-slide-board">{board.name}</span>
+                  <span>
+                    {new Date().toLocaleDateString(undefined, {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    })}
+                  </span>
+                </footer>
               </article>
             );
           })}

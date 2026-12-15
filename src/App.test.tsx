@@ -1298,7 +1298,9 @@ describe("print handout", () => {
     expect(document.title).toBe("Untitled board handout");
     const slides = [...container.querySelectorAll(".print-slide")];
     expect(slides.map((s) => s.getAttribute("data-frame-id"))).toEqual(["a", "b"]);
-    expect(slides[0].textContent).toContain("1 · Opening");
+    expect(slides[0].querySelector(".print-slide-index")?.textContent).toBe("01");
+    expect(slides[0].querySelector(".print-slide-title")?.textContent).toBe("Opening");
+    expect(slides[0].querySelector(".print-slide-footer")?.textContent).toContain("Untitled board");
     expect(slides[0].textContent).toContain("First slide note");
     expect(slides[0].textContent).not.toContain("Second slide note");
     expect(slides[0].textContent).not.toContain("Outside any frame");
@@ -1309,10 +1311,12 @@ describe("print handout", () => {
     expect(note.style.top).toBe("50px");
     const frameBox = slides[0].querySelector<HTMLElement>(".print-slide-frame")!;
     expect(parseFloat(frameBox.style.width)).toBeLessThanOrEqual(1047);
-    expect(parseFloat(frameBox.style.height)).toBeLessThanOrEqual(718 - 46);
+    expect(parseFloat(frameBox.style.height)).toBeLessThanOrEqual(718 - 96);
     expect(parseFloat(frameBox.style.width) / parseFloat(frameBox.style.height)).toBeCloseTo(960 / 540);
     expect(slides[0].querySelectorAll(".print-connections path").length).toBeGreaterThanOrEqual(3);
     const tile = slides[0].querySelector(".print-media-tile")!;
+    expect(tile.querySelector(".print-media-icon svg")).toBeTruthy();
+    expect(tile.querySelector(".print-media-kind")?.textContent).toBe("Link");
     expect(tile.textContent).toContain("https://www.youtube.com/watch?v=abc123");
     expect(slides[0].querySelector("iframe")).toBeNull();
     fireEvent(window, new Event("afterprint"));
