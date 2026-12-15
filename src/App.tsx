@@ -34,6 +34,14 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
+  AlignStartVertical,
+  AlignCenterVertical,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignCenterHorizontal,
+  AlignEndHorizontal,
+  AlignHorizontalDistributeCenter,
+  AlignVerticalDistributeCenter,
   ArrowUpToLine,
   ArrowDownToLine,
   LockKeyhole,
@@ -48,6 +56,7 @@ import {
   type Workspace,
   type Item,
   type Point,
+  type AlignMode,
   type ConnectorRoute,
   type ConnectorArrowheads,
   uid,
@@ -60,6 +69,8 @@ import {
   linkItem,
   parseBoardFile,
   duplicateItems,
+  alignItems,
+  distributeItems,
   bounds,
   connectionPoints,
   connectionGeometry,
@@ -550,6 +561,14 @@ export default function App({ initial }: { initial?: Workspace }) {
       ...board,
       items: front ? [...rest, ...chosen] : [...chosen, ...rest],
     });
+  };
+  const alignSelection = (mode: AlignMode) => {
+    const next = alignItems(board, selected, mode);
+    if (next !== board) change(next);
+  };
+  const distributeSelection = (axis: "x" | "y") => {
+    const next = distributeItems(board, selected, axis);
+    if (next !== board) change(next);
   };
   const save = async (format: "json" | "html" | "png") => {
     if (busy) return;
@@ -2420,6 +2439,40 @@ export default function App({ initial }: { initial?: Workspace }) {
                       <span className="stroke-preview" style={{ height: n }} />
                     </button>
                   ))}
+                </div>
+              )}
+              {selected.length >= 2 && (
+                <div className="property-row selection-arrange" role="group" aria-label="Arrange selection">
+                  {([
+                    { mode: "left", Icon: AlignStartVertical, label: "Align left edges" },
+                    { mode: "center", Icon: AlignCenterVertical, label: "Align centers horizontally" },
+                    { mode: "right", Icon: AlignEndVertical, label: "Align right edges" },
+                  ] as const).map(({ mode, Icon, label }) => (
+                    <button key={mode} title={label} aria-label={label} onClick={() => alignSelection(mode)}>
+                      <Icon size={16} />
+                    </button>
+                  ))}
+                  <span className="property-rule" />
+                  {([
+                    { mode: "top", Icon: AlignStartHorizontal, label: "Align top edges" },
+                    { mode: "middle", Icon: AlignCenterHorizontal, label: "Align centers vertically" },
+                    { mode: "bottom", Icon: AlignEndHorizontal, label: "Align bottom edges" },
+                  ] as const).map(({ mode, Icon, label }) => (
+                    <button key={mode} title={label} aria-label={label} onClick={() => alignSelection(mode)}>
+                      <Icon size={16} />
+                    </button>
+                  ))}
+                  {selected.length >= 3 && (
+                    <>
+                      <span className="property-rule" />
+                      <button title="Distribute horizontally" aria-label="Distribute horizontally" onClick={() => distributeSelection("x")}>
+                        <AlignHorizontalDistributeCenter size={16} />
+                      </button>
+                      <button title="Distribute vertically" aria-label="Distribute vertically" onClick={() => distributeSelection("y")}>
+                        <AlignVerticalDistributeCenter size={16} />
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
               {selected.length > 0 && (
