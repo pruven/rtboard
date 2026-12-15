@@ -116,6 +116,8 @@ import { readLegacy, readWorkspaceStrict, saveWorkspace, readRecentBoards, recor
 import { subscribeToWorkspaceSaves } from "./tabSync";
 import { exportPng } from "./exportPng";
 import { ImageCropper } from "./ImageCropper";
+import { BookmarkCard } from "./BookmarkCard";
+import { fetchLinkPreview } from "./linkPreview";
 import { CommandPalette } from "./CommandPalette";
 import type { PaletteCommand } from "./CommandPalette";
 import { MAX_MEDIA_BYTES } from "./media";
@@ -340,6 +342,81 @@ export default function App({ initial }: { initial?: Workspace }) {
       },
       false,
     );
+  // A preview image that fails to load (dead CDN, hotlink protection) is
+  // forgotten on the item so the card shrinks back to text-only instead of
+  // keeping a tall empty frame on every reload.
+  const handlePreviewImageError = (id: string) => {
+    const currentItem = current.current.items.find((i) => i.id === id);
+    if (!currentItem?.preview?.image) return;
+    patch(id, {
+      preview: {
+        ...currentItem.preview,
+        image: undefined,
+        imageWidth: undefined,
+        imageHeight: undefined,
+      },
+      ...(currentItem.h > 130 ? { h: 130 } : {}),
+    });
+  };
+  // Fetch Open Graph previews for plain (non-embed) links that do not have
+  // one yet. Results are patched onto the item without a history entry, so
+  // undo keeps referring to the paste/import that added the link. Failures
+  // are marked on the item and never retried automatically.
+  useEffect(() => {
+    if (gallery) return;
+    let cancelled = false;
+    for (const item of board.items) {
+      if (
+        item.kind !== "link" ||
+        !item.src ||
+        embedUrl(item.src) ||
+        item.preview ||
+        item.previewFailed
+      )
+        continue;
+      const src = item.src;
+      void fetchLinkPreview(src).then((preview) => {
+        if (cancelled) return;
+        const currentItem = current.current.items.find((i) => i.id === item.id);
+        if (
+          !currentItem ||
+          currentItem.src !== src ||
+          currentItem.preview ||
+          currentItem.previewFailed
+        )
+          return;
+        if (!preview) {
+          patch(item.id, { previewFailed: true });
+          return;
+        }
+        const hostTitle = new URL(src).hostname.replace(/^www\./, "");
+        const ratio =
+          preview.imageWidth && preview.imageHeight
+            ? preview.imageWidth / preview.imageHeight
+            : 1200 / 630;
+        // Grow only untouched default-height cards: enough for the image at
+        // its natural aspect ratio (capped), plus the text body and footer.
+        const imageH = Math.min(
+          220,
+          Math.max(96, Math.round((currentItem.w - 2) / ratio)),
+        );
+        patch(item.id, {
+          preview,
+          // Adopt the page title only while the card still shows the
+          // hostname it was created with; never override a custom title.
+          ...(preview.title && currentItem.text === hostTitle
+            ? { text: preview.title }
+            : {}),
+          ...(preview.image && currentItem.h === 130
+            ? { h: imageH + 92 + 28 }
+            : {}),
+        });
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [board, gallery]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // While another tab's save is unreconciled, autosave stays paused so
     // this tab cannot silently overwrite it (or be overwritten until the
@@ -2964,13 +3041,10 @@ export default function App({ initial }: { initial?: Workspace }) {
                         }}
                       />
                     ) : (
-                      <div className="bookmark">
-                        <Link2 size={22} />
-                        <strong>{i.text}</strong>
-                        <a href={i.src} target="_blank" rel="noreferrer">
-                          Open link <ArrowUpRight size={14} />
-                        </a>
-                      </div>
+                      <BookmarkCard
+                        item={i}
+                        onImageError={() => handlePreviewImageError(i.id)}
+                      />
                     )}
                     <div className="embed-footer" title="Middle-drag this footer to pan. Use Hand mode to pan over the player.">
                       <span>{i.src?.replace(/^https?:\/\/(www\.)?/, "")}</span>

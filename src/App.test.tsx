@@ -12,7 +12,7 @@ import {
 } from "@testing-library/react";
 import App from "./App";
 import { sketchPath } from "./sketch";
-import { createBoard, type Board, type Workspace, type Item } from "./model";
+import { createBoard, linkItem, type Board, type Workspace, type Item } from "./model";
 import { storageKey } from "./storage";
 import { workspaceSyncChannel } from "./tabSync";
 
@@ -1828,5 +1828,153 @@ describe("command palette", () => {
     fireEvent.change(input, { target: { value: "dark" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(document.documentElement.dataset.theme).toBe("light");
+  });
+});
+
+describe("link previews", () => {
+  const withLink = (
+    url = "https://example.com/article",
+    extra: Partial<Item> = {},
+  ) => {
+    const initial = seed();
+    initial.boards[0].items = [linkItem(url, { x: 0, y: 0 })];
+    Object.assign(initial.boards[0].items[0], extra);
+    return initial;
+  };
+  const stubPreviewFetch = (data: unknown) =>
+    vi.fn(async () =>
+      ({ ok: true, json: async () => ({ data }) }) as Response,
+    );
+
+  it("shows the Open Graph image, title, and description for a pasted link", async () => {
+    const fetcher = stubPreviewFetch({
+      title: "Example article",
+      description: "A summary of the article.",
+      image: {
+        url: "https://cdn.example.com/og.jpg",
+        width: 1200,
+        height: 630,
+        type: "image/jpeg",
+      },
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { container } = render(<App initial={withLink()} />);
+    await waitFor(() =>
+      expect(container.querySelector(".bookmark-image")).toBeTruthy(),
+    );
+    const img = container.querySelector<HTMLImageElement>(".bookmark-image");
+    expect(img?.getAttribute("src")).toBe("https://cdn.example.com/og.jpg");
+    expect(img?.getAttribute("width")).toBe("1200");
+    expect(img?.getAttribute("height")).toBe("630");
+    // The image itself links through to the page.
+    expect(img?.closest("a")?.getAttribute("href")).toBe(
+      "https://example.com/article",
+    );
+    expect(screen.getByText("Example article")).toBeTruthy();
+    expect(screen.getByText("A summary of the article.")).toBeTruthy();
+    // 220px image (natural 1200x630 ratio at card width, capped) + body.
+    expect(
+      container.querySelector<HTMLElement>('[data-item-id]')?.style.height,
+    ).toBe("340px");
+    expect(fetcher).toHaveBeenCalledWith(
+      `https://api.microlink.io/?url=${encodeURIComponent("https://example.com/article")}`,
+    );
+  });
+
+  it("does not overwrite a custom link title with the preview title", async () => {
+    vi.stubGlobal(
+      "fetch",
+      stubPreviewFetch({
+        title: "Site title",
+        image: { url: "https://cdn.example.com/og.jpg" },
+      }),
+    );
+    render(
+      <App initial={withLink("https://example.com/custom", { text: "My saved link" })} />,
+    );
+    expect(await screen.findByText("My saved link")).toBeTruthy();
+    await waitFor(() =>
+      expect(document.querySelector(".bookmark-image")).toBeTruthy(),
+    );
+    expect(screen.queryByText("Site title")).toBeNull();
+  });
+
+  it("keeps the plain bookmark when the preview request fails", async () => {
+    const fetcher = vi.fn(async (): Promise<Response> => {
+      throw new Error("offline");
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { container } = render(
+      <App initial={withLink("https://example.com/offline")} />,
+    );
+    expect(await screen.findByText("Open link")).toBeTruthy();
+    await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    expect(container.querySelector(".bookmark-image")).toBeNull();
+    expect(screen.getByText("example.com")).toBeTruthy();
+    expect(
+      container.querySelector<HTMLElement>('[data-item-id]')?.style.height,
+    ).toBe("130px");
+  });
+
+  it("does not fetch previews for embeddable links", () => {
+    const fetcher = stubPreviewFetch({ title: "Video" });
+    vi.stubGlobal("fetch", fetcher);
+    const initial = seed();
+    initial.boards[0].items = [
+      linkItem("https://www.youtube.com/watch?v=abc123", { x: 0, y: 0 }),
+    ];
+    render(<App initial={initial} />);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("renders a stored preview without fetching again", () => {
+    const fetcher = stubPreviewFetch({ title: "Other" });
+    vi.stubGlobal("fetch", fetcher);
+    const { container } = render(
+      <App
+        initial={withLink("https://example.com/stored", {
+          text: "Stored title",
+          preview: {
+            image: "https://cdn.example.com/stored.jpg",
+            description: "Stored description.",
+          },
+        })}
+      />,
+    );
+    expect(
+      container
+        .querySelector<HTMLImageElement>(".bookmark-image")
+        ?.getAttribute("src"),
+    ).toBe("https://cdn.example.com/stored.jpg");
+    expect(screen.getByText("Stored description.")).toBeTruthy();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("drops a broken preview image and shrinks the card back", async () => {
+    const { container } = render(
+      <App
+        initial={withLink("https://example.com/broken-image", {
+          text: "Broken image",
+          h: 340,
+          preview: {
+            image: "https://cdn.example.com/dead.jpg",
+            imageWidth: 1200,
+            imageHeight: 630,
+            description: "Still here.",
+          },
+        })}
+      />,
+    );
+    const img = container.querySelector<HTMLImageElement>(".bookmark-image");
+    expect(img).toBeTruthy();
+    fireEvent.error(img!);
+    await waitFor(() =>
+      expect(container.querySelector(".bookmark-image")).toBeNull(),
+    );
+    expect(
+      container.querySelector<HTMLElement>('[data-item-id]')?.style.height,
+    ).toBe("130px");
+    expect(screen.getByText("Broken image")).toBeTruthy();
+    expect(screen.getByText("Still here.")).toBeTruthy();
   });
 });

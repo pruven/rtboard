@@ -107,6 +107,33 @@ function viewer() {
         el.append(frame);
       } else {
         el.classList.add("bookmark");
+        if (i.preview?.image) {
+          const img = document.createElement("img");
+          img.src = i.preview.image;
+          img.alt = "";
+          img.loading = "lazy";
+          img.referrerPolicy = "no-referrer";
+          if (i.preview.imageWidth && i.preview.imageHeight) {
+            img.width = i.preview.imageWidth;
+            img.height = i.preview.imageHeight;
+          }
+          const ratio =
+            i.preview.imageWidth && i.preview.imageHeight
+              ? i.preview.imageWidth / i.preview.imageHeight
+              : 1200 / 630;
+          img.style.cssText =
+            "width:100%;height:auto;display:block;margin-bottom:12px;border-radius:8px;background:#0002;max-width:none;max-height:220px;" +
+            "aspect-ratio:" + ratio + ";object-fit:" + (ratio >= 1.15 ? "cover" : "contain");
+          img.onerror = () => img.remove();
+          el.append(img);
+        }
+        if (i.preview?.description) {
+          const p = document.createElement("p");
+          p.textContent = i.preview.description;
+          p.style.cssText =
+            "margin:0 0 10px;font-size:12px;line-height:1.5;color:var(--muted)";
+          el.append(p);
+        }
         const a = document.createElement("a");
         a.href = i.src;
         a.target = "_blank";

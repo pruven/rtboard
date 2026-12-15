@@ -378,10 +378,51 @@ button svg {
 .bookmark {
   height: calc(100% - 28px);
   display: flex;
-  align-items: center;
-  padding: 20px;
-  gap: 14px;
+  flex-direction: column;
   border: 1px solid var(--border);
+  overflow: hidden;
+}
+.bookmark-image-link {
+  display: block;
+  flex: none;
+  line-height: 0;
+}
+.bookmark-image {
+  width: 100%;
+  display: block;
+  background: var(--bg);
+  /* Default until the preview's real dimensions arrive (inline style wins). */
+  aspect-ratio: 1200 / 630;
+  max-height: 220px;
+}
+.bookmark-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 20px;
+}
+.bookmark.has-image .bookmark-body {
+  align-items: flex-start;
+  padding: 14px 20px;
+}
+.bookmark-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bookmark-description {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 .bookmark strong {
   font-weight: 500;
@@ -389,6 +430,7 @@ button svg {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.bookmark-body > a,
 .bookmark > a {
   margin-left: auto;
   font-size: 11px;

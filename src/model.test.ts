@@ -157,6 +157,65 @@ describe("boards, media, and portable files", () => {
       "video",
     );
   });
+  it("keeps a sanitized link preview on validated boards and drops unsafe ones", () => {
+    const b = {
+      ...createBoard("Links"),
+      items: [
+        {
+          ...linkItem("https://example.com/article", { x: 0, y: 0 }),
+          preview: {
+            image: "https://cdn.example.com/og.jpg",
+            imageWidth: 1200,
+            imageHeight: 630,
+            title: "  Article title  ",
+            description: "Article summary.",
+          },
+          previewFailed: true,
+        },
+        {
+          ...linkItem("https://example.com/bad", { x: 0, y: 300 }),
+          preview: { image: "javascript:alert(1)" },
+        },
+      ],
+      connections: [],
+    };
+    const validated = validateBoard(b);
+    expect(validated.items[0].preview).toEqual({
+      image: "https://cdn.example.com/og.jpg",
+      imageWidth: 1200,
+      imageHeight: 630,
+      title: "Article title",
+      description: "Article summary.",
+    });
+    expect(validated.items[0].previewFailed).toBe(true);
+    expect(validated.items[1].preview).toBeUndefined();
+  });
+  it("embeds the preview image in shared HTML", () => {
+    const b = {
+      ...createBoard("Links"),
+      items: [
+        {
+          ...linkItem("https://example.com/article", { x: 0, y: 0 }),
+          text: "Article title",
+          preview: {
+            image: "https://cdn.example.com/og.jpg",
+            imageWidth: 1200,
+            imageHeight: 630,
+            description: "Article summary.",
+          },
+        },
+      ],
+      connections: [],
+    };
+    const html = shareHtml(validateBoard(b));
+    expect(html).toContain("https://cdn.example.com/og.jpg");
+    expect(html).toContain("Article summary.");
+    expect(parseBoardFile(html).items[0].preview?.image).toBe(
+      "https://cdn.example.com/og.jpg",
+    );
+    expect(parseBoardFile(html).items[0].preview?.imageWidth).toBe(1200);
+    expect(parseBoardFile(html).items[0].preview?.imageHeight).toBe(630);
+  });
   it("anchors connections at card boundaries", () => {
     const b = fixture(),
       p = connectionPoints(b.items[0], b.items[1]);
