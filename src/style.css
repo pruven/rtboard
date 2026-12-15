@@ -1469,14 +1469,19 @@ button.recent-item:hover {
   .print-handout {
     display: block;
     /* Derived from the theme's ink/background so lines and fills track
-       light/dark automatically; hex fallbacks for older browsers. */
+       light/dark automatically; @supports below swaps in the derived
+       values where color-mix is available, hex fallbacks otherwise. */
     --print-line: #d9d9de;
-    --print-line: color-mix(in srgb, var(--ink) 16%, var(--bg));
     --print-fill: #ececf0;
-    --print-fill: color-mix(in srgb, var(--ink) 7%, var(--bg));
     color: var(--ink);
     background: var(--bg);
     font-family: Geist, Inter, ui-sans-serif, system-ui, sans-serif;
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .print-handout {
+      --print-line: color-mix(in srgb, var(--ink) 16%, var(--bg));
+      --print-fill: color-mix(in srgb, var(--ink) 7%, var(--bg));
+    }
   }
   .print-handout * {
     -webkit-print-color-adjust: exact;
