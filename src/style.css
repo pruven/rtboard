@@ -1442,3 +1442,242 @@ button.recent-item:hover {
   z-index: 20;
 }
 .presentation-controls span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 70px; text-align: center; }
+
+/* Print/PDF handout: mounted only while printing (see `printingHandout`).
+   One slide per landscape page, in frame order, in the current color
+   theme (dark or light) so the PDF matches what is on screen. */
+.print-handout { display: none; }
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  /* Backgrounds must print in either theme, or a dark handout would
+     come out white-on-white. */
+  html, body, #root {
+    height: auto;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body { background: var(--bg); }
+  .app.printing-handout {
+    height: auto;
+    overflow: visible;
+    display: block;
+    background: var(--bg);
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .app.printing-handout > :not(.print-handout) { display: none !important; }
+  .print-handout {
+    display: block;
+    /* Derived from the theme's ink/background so lines and fills track
+       light/dark automatically; @supports below swaps in the derived
+       values where color-mix is available, hex fallbacks otherwise. */
+    --print-line: #d9d9de;
+    --print-fill: #ececf0;
+    color: var(--ink);
+    background: var(--bg);
+    font-family: Geist, Inter, ui-sans-serif, system-ui, sans-serif;
+  }
+  @supports (color: color-mix(in srgb, red, blue)) {
+    .print-handout {
+      --print-line: color-mix(in srgb, var(--ink) 16%, var(--bg));
+      --print-fill: color-mix(in srgb, var(--ink) 7%, var(--bg));
+    }
+  }
+  .print-handout * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .print-slide {
+    break-after: page;
+    page-break-after: always;
+    /* Sized to the printable height (A4 landscape minus 10mm margins,
+       less a safety gap) so heading, slide and footer distribute evenly
+       across the page instead of clustering at the top. */
+    height: 189mm;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    overflow: hidden;
+  }
+  .print-slide:last-child { break-after: auto; page-break-after: auto; }
+  .print-slide-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    padding-bottom: 14px;
+  }
+  .print-slide-heading-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .print-slide-index {
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    min-width: 36px;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--print-line);
+    border-radius: 8px;
+    background: var(--print-fill);
+    font-size: 12px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.04em;
+    color: var(--ink);
+  }
+  .print-slide-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    line-height: 1.2;
+    color: var(--ink);
+  }
+  .print-slide-page {
+    flex-shrink: 0;
+    padding: 5px 12px;
+    border: 1px solid var(--print-line);
+    border-radius: 999px;
+    background: var(--surface);
+    font-size: 12px;
+    font-weight: 550;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
+  .print-slide-footer {
+    display: flex;
+    justify-content: space-between;
+    gap: 24px;
+    padding-top: 12px;
+    border-top: 1px solid var(--print-line);
+    font-size: 11px;
+    font-weight: 550;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .print-slide-board {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .print-slide-frame {
+    position: relative;
+    overflow: hidden;
+    flex-shrink: 0;
+    /* Same background and dot grid as the canvas in the active theme. */
+    background-color: var(--bg);
+    background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+    background-size: 24px 24px;
+    border: 1px solid var(--print-line);
+    border-radius: 16px;
+    box-shadow:
+      0 1px 2px rgb(23 23 28 / 0.05),
+      0 16px 40px rgb(23 23 28 / 0.09);
+  }
+  .print-slide-world {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+  }
+  .print-connections {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .print-item {
+    position: absolute;
+    /* Lets media tiles size their padding/type to the item and shed
+       elements on small items (see container queries below). */
+    container-type: size;
+  }
+  .print-item > img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    border-radius: 10px;
+  }
+  .print-media-tile {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    gap: clamp(2px, 3cqh, 7px);
+    padding: 20px 22px;
+    padding: clamp(6px, 9cqh, 20px) clamp(10px, 8cqw, 22px);
+    border: 1px solid var(--print-line);
+    border-radius: 12px;
+    background: var(--print-fill);
+    overflow: hidden;
+    text-align: center;
+  }
+  .print-media-icon {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    width: clamp(26px, 34cqh, 46px);
+    height: 46px;
+    height: clamp(26px, 34cqh, 46px);
+    border: 1px solid var(--print-line);
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: 0 1px 3px rgb(23 23 28 / 0.08);
+  }
+  .print-media-kind {
+    font-size: 11px;
+    font-size: clamp(9px, 9cqh, 11px);
+    font-weight: 650;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .print-media-tile strong {
+    font-size: 15px;
+    font-size: clamp(11px, 12cqh, 15px);
+    font-weight: 650;
+    line-height: 1.35;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .print-media-src {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    font-size: clamp(9px, 10cqh, 12px);
+    line-height: 1.45;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  /* Minimum-size media items (24px tall in the editor) cannot fit the
+     full tile composition, so shed the icon first, then the kind/URL,
+     keeping the title label visible and readable on one line. */
+  @container (max-height: 120px) {
+    .print-media-icon { display: none; }
+  }
+  @container (max-height: 64px) {
+    .print-media-kind, .print-media-src { display: none; }
+    .print-media-tile { padding: 3px 8px; }
+    .print-media-tile strong {
+      font-size: 11px;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+}

@@ -1268,6 +1268,125 @@ describe("fullscreen presentation", () => {
   });
 });
 
+describe("print handout", () => {
+  const setup = () => {
+    const initial = seed();
+    initial.boards[0].items = [
+      { id: "a", kind: "frame", text: "Opening", x: 0, y: 0, w: 960, h: 540 },
+      { id: "b", kind: "frame", text: "Closing", x: 1100, y: 0, w: 960, h: 540 },
+      { id: "first", kind: "note", text: "First slide note", x: 50, y: 50, w: 200, h: 100 },
+      { id: "second", kind: "note", text: "Second slide note", x: 1150, y: 50, w: 200, h: 100 },
+      { id: "outside", kind: "note", text: "Outside any frame", x: 400, y: 700, w: 200, h: 100 },
+      { id: "clip", kind: "link", text: "youtube.com", src: "https://www.youtube.com/watch?v=abc123", x: 350, y: 50, w: 480, h: 305 },
+    ];
+    initial.boards[0].connections = [
+      { id: "edge", from: "first", to: "clip" },
+      { id: "crossing", from: "first", to: "outside" },
+    ];
+    const print = vi.fn();
+    Object.defineProperty(window, "print", { configurable: true, value: print });
+    return { ...render(<App initial={initial} />), print };
+  };
+  afterEach(() => {
+    fireEvent(window, new Event("afterprint"));
+    Reflect.deleteProperty(window, "print");
+    document.title = "";
+  });
+
+  it("prints one slide per page in frame order, then removes the handout on afterprint", () => {
+    const { container, print } = setup();
+    expect(container.querySelector(".print-handout")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Print handout" }));
+    expect(print).toHaveBeenCalledOnce();
+    expect(document.title).toBe("Untitled board handout");
+    const slides = [...container.querySelectorAll(".print-slide")];
+    expect(slides.map((s) => s.getAttribute("data-frame-id"))).toEqual(["a", "b"]);
+    expect(slides[0].querySelector(".print-slide-index")?.textContent).toBe("01");
+    expect(slides[0].querySelector(".print-slide-title")?.textContent).toBe("Opening");
+    expect(slides[0].querySelector(".print-slide-footer")?.textContent).toContain("Untitled board");
+    expect(slides[0].textContent).toContain("First slide note");
+    expect(slides[0].textContent).not.toContain("Second slide note");
+    expect(slides[0].textContent).not.toContain("Outside any frame");
+    expect(slides[1].textContent).toContain("Second slide note");
+    expect(slides[1].textContent).toContain("2 / 2");
+    const note = slides[0].querySelector<HTMLElement>('[data-print-item-id="first"]')!;
+    expect(note.style.left).toBe("50px");
+    expect(note.style.top).toBe("50px");
+    const frameBox = slides[0].querySelector<HTMLElement>(".print-slide-frame")!;
+    expect(parseFloat(frameBox.style.width)).toBeLessThanOrEqual(1047);
+    expect(parseFloat(frameBox.style.height)).toBeLessThanOrEqual(718 - 96);
+    expect(parseFloat(frameBox.style.width) / parseFloat(frameBox.style.height)).toBeCloseTo(960 / 540);
+    // Marker definition plus both connections (including the one leaving the
+    // frame, which the slide clips outside): 1 + 2 * 2 paths.
+    expect(slides[0].querySelectorAll(".print-connections path").length).toBeGreaterThanOrEqual(5);
+    expect(slides[1].querySelectorAll(".print-connections path").length).toBe(1);
+    const tile = slides[0].querySelector(".print-media-tile")!;
+    expect(tile.querySelector(".print-media-icon svg")).toBeTruthy();
+    expect(tile.querySelector(".print-media-kind")?.textContent).toBe("Link");
+    expect(tile.textContent).toContain("https://www.youtube.com/watch?v=abc123");
+    expect(slides[0].querySelector("iframe")).toBeNull();
+    fireEvent(window, new Event("afterprint"));
+    expect(container.querySelector(".print-handout")).toBeNull();
+    expect(container.querySelector(".app")?.classList.contains("printing-handout")).toBe(false);
+    expect(document.title).not.toContain("handout");
+  });
+
+  it("prints the handout on Ctrl/Cmd P", () => {
+    const { container, print } = setup();
+    fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+    expect(print).toHaveBeenCalledOnce();
+    expect(container.querySelectorAll(".print-slide")).toHaveLength(2);
+    fireEvent.keyDown(window, { key: "p", metaKey: true });
+    expect(print).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not print on Ctrl+P while editing text or with a dialog open", () => {
+    const { container, print } = setup();
+    fireEvent.doubleClick(screen.getByText("First slide note"));
+    const editor = screen.getByLabelText("Edit text");
+    fireEvent.keyDown(editor, { key: "p", ctrlKey: true });
+    expect(print).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Edit text")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
+    expect(screen.getByText("Print handout (one slide per page)")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+    expect(print).not.toHaveBeenCalled();
+    expect(container.querySelector(".print-handout")).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+    expect(print).toHaveBeenCalledOnce();
+  });
+
+  it("waits for handout images before opening print", async () => {
+    const initial = seed();
+    initial.boards[0].items = [
+      { id: "a", kind: "frame", text: "Opening", x: 0, y: 0, w: 960, h: 540 },
+      {
+        id: "pic", kind: "image", text: "", x: 50, y: 50, w: 200, h: 100,
+        src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+      },
+    ];
+    initial.boards[0].connections = [];
+    const print = vi.fn();
+    Object.defineProperty(window, "print", { configurable: true, value: print });
+    const { container } = render(<App initial={initial} />);
+    fireEvent.click(screen.getByRole("button", { name: "Print handout" }));
+    await vi.waitFor(() => expect(print).toHaveBeenCalledOnce(), { timeout: 5000 });
+    expect(container.querySelector('[data-print-item-id="pic"] img')).toBeTruthy();
+  });
+
+  it("is disabled without frames and explains itself on Ctrl+P", () => {
+    const print = vi.fn();
+    Object.defineProperty(window, "print", { configurable: true, value: print });
+    render(<App initial={seed()} />);
+    expect((screen.getByRole("button", { name: "Print handout" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+    expect(print).not.toHaveBeenCalled();
+    expect(screen.getByText("Add a frame to print a handout.")).toBeTruthy();
+  });
+});
+
 describe("align and distribute selection", () => {
   it("arranges selected items from the properties panel and supports undo", () => {
     const initial = seed();

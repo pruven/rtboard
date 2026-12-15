@@ -58,6 +58,7 @@ Boards are saved locally in IndexedDB, with a localStorage fallback. Existing lo
 | Duplicate                                 | Ctrl/Cmd D                    |
 | Copy selection / paste                    | Ctrl/Cmd C / V                |
 | Save board                                | Ctrl/Cmd S                    |
+| Print/PDF handout (one slide per page)    | Ctrl/Cmd P                    |
 | Find                                      | Ctrl/Cmd F                    |
 | Reset to 100% / fit content               | Ctrl/Cmd 0 / 1                |
 | Nudge / nudge by ten                      | Arrows / Shift + arrows       |
@@ -83,3 +84,5 @@ The interface uses a locally served Geist font under its included OFL license. O
 Open **Frames** on the canvas and choose **Add frame**, or select content and choose **Frame selection**. Each frame is a slide. Rename and reorder slides in the Frames panel; click a slide number to find it on the canvas. Drag a frame's label to move it with all fully contained items, and use its bottom-right handle to resize its boundaries. Deleting a frame keeps its contents.
 
 Choose **Present** to enter browser fullscreen and show the frames in slide order. If fullscreen is unavailable, the presentation stays in the current window. Use the on-screen controls, arrow keys, Page Up / Page Down, or Space to navigate; Home and End jump to the first and last slides. Press Escape or **Exit** to return to your previous canvas view. Canvas editing is paused during presentation. Frames are saved with the board and preserved in portable files.
+
+Choose **Print** next to Present (or File → Print / PDF handout, or Ctrl/Cmd P) to print a handout with one slide per page, in frame order, each headed with its slide number and title and footed with the board name and date. This opens the browser print dialog — choose “Save as PDF” there for a PDF file; pages default to A4 landscape in your current color theme (light or dark), and each slide is scaled to fit the printable area, looking just like it does on screen. Everything is generated locally in your browser. Interactive embeds, video, and audio print as labeled tiles showing their title and URL when available; locally attached media is labeled “Media attachment,” as in PNG exports; content outside every frame is left out.
