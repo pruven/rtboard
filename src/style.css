@@ -801,6 +801,50 @@ hr {
   margin: 0;
   letter-spacing: -0.5px;
 }
+.recent-boards {
+  margin-bottom: 30px;
+}
+.recent-boards h2 {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 10px;
+}
+.recent-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.recent-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 14px;
+  text-align: left;
+}
+.recent-item + .recent-item {
+  border-top: 1px solid var(--border);
+}
+.recent-item:hover {
+  background: var(--panel);
+}
+.recent-name {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recent-item small {
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}
 .boards-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));

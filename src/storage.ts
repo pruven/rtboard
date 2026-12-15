@@ -1,5 +1,31 @@
 import { type Workspace, initialWorkspace, validateBoard } from "./model";
 export const storageKey = "rtboard.workspace.v1";
+export const recentBoardsKey = "rtboard.recentBoards.v1";
+export const recentBoardLimit = 8;
+export function readRecentBoards(): string[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(recentBoardsKey) || "null");
+    if (!Array.isArray(data)) return [];
+    return [...new Set(data.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, recentBoardLimit);
+  } catch {
+    return [];
+  }
+}
+export function recordRecentBoard(id: string): string[] {
+  if (!id) return readRecentBoards();
+  const ids = [id, ...readRecentBoards().filter((recent) => recent !== id)].slice(0, recentBoardLimit);
+  try {
+    localStorage.setItem(recentBoardsKey, JSON.stringify(ids));
+  } catch {}
+  return ids;
+}
+export function removeRecentBoard(id: string): string[] {
+  const ids = readRecentBoards().filter((recent) => recent !== id);
+  try {
+    localStorage.setItem(recentBoardsKey, JSON.stringify(ids));
+  } catch {}
+  return ids;
+}
 export function readLegacy(): Workspace {
   try {
     const data = JSON.parse(localStorage.getItem(storageKey) || "null");

@@ -90,7 +90,7 @@ import {
 } from "./model";
 import { createFrame, emptyFrameSize, framePadding, frameContents, slideCamera } from "./frames";
 import { canvasFont, shapePaths, sketchPath, penPath } from "./sketch";
-import { readLegacy, saveWorkspace } from "./storage";
+import { readLegacy, saveWorkspace, readRecentBoards, recordRecentBoard, removeRecentBoard } from "./storage";
 import { exportPng } from "./exportPng";
 import { ImageCropper } from "./ImageCropper";
 import { MAX_MEDIA_BYTES } from "./media";
@@ -138,6 +138,7 @@ export default function App({ initial }: { initial?: Workspace }) {
   const fallback = useRef(createBoard());
   const board =
     workspace.boards.find((b) => b.id === workspace.active) || fallback.current;
+  const [recentIds, setRecentIds] = useState<string[]>(() => readRecentBoards());
   const [gallery, setGallery] = useState(!workspace.active),
     [tool, setTool] = useState<Tool>("select"),
     [locked, setLocked] = useState(false),
@@ -160,6 +161,9 @@ export default function App({ initial }: { initial?: Workspace }) {
   const [framesOpen, setFramesOpen] = useState(false);
   const [slideIndex, setSlideIndex] = useState<number | null>(null);
   const savedCamera = useRef<{ offset: Point; zoom: number } | null>(null);
+  const recentBoards = recentIds
+    .map((id) => workspace.boards.find((b) => b.id === id))
+    .filter((b): b is Board => !!b);
   const frames = board.items.filter((i) => i.kind === "frame");
   const presenting = slideIndex !== null;
   const slide = presenting ? frames[slideIndex] : undefined;
@@ -271,6 +275,9 @@ export default function App({ initial }: { initial?: Workspace }) {
     }, 350);
     return () => clearTimeout(timer);
   }, [workspace, toast]);
+  useEffect(() => {
+    if (workspace.active && !gallery) setRecentIds(recordRecentBoard(workspace.active));
+  }, [workspace.active, gallery]);
   useEffect(() => {
     saveTheme(dark ? "dark" : "light");
     setStroke((current) =>
@@ -1746,6 +1753,25 @@ export default function App({ initial }: { initial?: Workspace }) {
                   <FolderOpen size={15} /> Open board
                 </button>
               </div>
+              {recentBoards.length > 0 && (
+                <section className="recent-boards" aria-label="Recent boards">
+                  <h2>Recent</h2>
+                  <div className="recent-list">
+                    {recentBoards.map((b) => (
+                      <button key={b.id} className="recent-item" onClick={() => openBoard(b.id)}>
+                        <span className="recent-name">{b.name}</span>
+                        <small>
+                          {b.items.length} items ·{" "}
+                          {new Date(b.updated).toLocaleDateString(undefined, {
+                            month: "short",
+                            day: "numeric",
+                          })}
+                        </small>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
               <div className="boards-grid">
                 {workspace.boards.map((b) => (
                   <article key={b.id} className="board-tile">
@@ -3026,6 +3052,7 @@ export default function App({ initial }: { initial?: Workspace }) {
                   <button
                     className="danger"
                     onClick={() => {
+                      setRecentIds(removeRecentBoard(deleteId));
                       setWorkspace((w) => ({
                         boards: w.boards.filter((b) => b.id !== deleteId),
                         active: w.active === deleteId ? "" : w.active,
