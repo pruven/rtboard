@@ -12,8 +12,38 @@ import {
 } from "@testing-library/react";
 import App from "./App";
 import { sketchPath } from "./sketch";
-import { createBoard, type Workspace, type Item } from "./model";
+import { createBoard, type Board, type Workspace, type Item } from "./model";
 import { storageKey } from "./storage";
+import { workspaceSyncChannel } from "./tabSync";
+
+// Minimal BroadcastChannel stand-in: messages reach every other live
+// channel with the same name, never the sender (as in browsers).
+class FakeBroadcastChannel {
+  static instances = new Set<FakeBroadcastChannel>();
+  readonly name: string;
+  private listeners = new Set<(event: MessageEvent) => void>();
+  constructor(name: string) {
+    this.name = name;
+    FakeBroadcastChannel.instances.add(this);
+  }
+  addEventListener(type: string, listener: (event: MessageEvent) => void) {
+    if (type === "message") this.listeners.add(listener);
+  }
+  removeEventListener(type: string, listener: (event: MessageEvent) => void) {
+    if (type === "message") this.listeners.delete(listener);
+  }
+  postMessage(data: unknown) {
+    for (const other of [...FakeBroadcastChannel.instances]) {
+      if (other === this || other.name !== this.name) continue;
+      for (const listener of [...other.listeners])
+        listener({ data } as MessageEvent);
+    }
+  }
+  close() {
+    FakeBroadcastChannel.instances.delete(this);
+    this.listeners.clear();
+  }
+}
 const seed = (): Workspace => {
   const b = createBoard();
   return { boards: [b], active: b.id };
@@ -29,6 +59,7 @@ beforeEach(() => {
     setTimeout(() => cb(0), 0),
   );
   vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+  vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
 });
 afterEach(() => {
   cleanup();
@@ -1287,6 +1318,144 @@ describe("recent boards", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete board" }));
     expect(recentNames()).toEqual(["Alpha"]);
     expect(stored()).toBe(JSON.stringify([alpha.id]));
+  });
+});
+
+describe("multi-tab sync guard", () => {
+  // Simulates a second tab: it persists its workspace first (IndexedDB is
+  // unavailable in this environment, so the localStorage fallback that
+  // readWorkspace reads back), then broadcasts the save.
+  const remoteSave = (otherTab: FakeBroadcastChannel, board: Board) => {
+    const remote: Board = {
+      ...board,
+      name: "Remote title",
+      items: [
+        { id: "remote-item", kind: "text", x: 0, y: 0, w: 220, h: 60, text: "From other tab" },
+      ],
+      connections: [],
+      updated: Date.now(),
+    };
+    localStorage.setItem(storageKey, JSON.stringify({ boards: [remote], active: remote.id }));
+    otherTab.postMessage({
+      type: "workspace-saved",
+      senderId: "another-tab",
+      savedAt: Date.now(),
+    });
+  };
+  const renameBoard = (name: string) => {
+    const input = screen.getByLabelText("Board name");
+    fireEvent.change(input, { target: { value: name } });
+    fireEvent.blur(input);
+  };
+
+  it("reloads the latest version when another tab saves and this tab is clean", async () => {
+    const initial = seed();
+    const otherTab = new FakeBroadcastChannel(workspaceSyncChannel);
+    render(<App initial={initial} />);
+
+    remoteSave(otherTab, initial.boards[0]);
+
+    await waitFor(() => expect(screen.getByText("From other tab")).toBeTruthy());
+    expect(screen.getByText(/Updated in another tab/)).toBeTruthy();
+    expect((screen.getByLabelText("Board name") as HTMLInputElement).value).toBe("Remote title");
+    otherTab.close();
+  });
+
+  it("pauses autosave behind a warning when this tab has unsaved changes, then keeps them on request", async () => {
+    const initial = seed();
+    initial.boards[0].items = [
+      { id: "mine", kind: "text", x: 0, y: 0, w: 200, h: 60, text: "Mine" },
+    ];
+    const otherTab = new FakeBroadcastChannel(workspaceSyncChannel);
+    render(<App initial={initial} />);
+    renameBoard("My unsaved title");
+
+    remoteSave(otherTab, initial.boards[0]);
+
+    await waitFor(() => expect(screen.getByText(/Changed in another tab/)).toBeTruthy());
+    // Past the 350ms autosave debounce: storage still holds the other
+    // tab's version, so this tab did not silently overwrite it.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    const storedAfterRemote = JSON.parse(localStorage.getItem(storageKey)!);
+    expect(storedAfterRemote.boards[0].name).toBe("Remote title");
+
+    fireEvent.click(screen.getByRole("button", { name: "Keep my changes" }));
+
+    await waitFor(() => {
+      const stored = JSON.parse(localStorage.getItem(storageKey)!);
+      expect(stored.boards[0].name).toBe("My unsaved title");
+      expect(stored.boards[0].items.map((i: Item) => i.text)).toEqual(["Mine"]);
+    });
+    expect(screen.queryByText(/Changed in another tab/)).toBeNull();
+    otherTab.close();
+  });
+
+  it("discards unsaved changes and reloads the other tab's version on request", async () => {
+    const initial = seed();
+    const otherTab = new FakeBroadcastChannel(workspaceSyncChannel);
+    render(<App initial={initial} />);
+    renameBoard("My unsaved title");
+
+    remoteSave(otherTab, initial.boards[0]);
+
+    await waitFor(() => expect(screen.getByText(/Changed in another tab/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Reload latest version" }));
+
+    await waitFor(() => expect(screen.getByText("From other tab")).toBeTruthy());
+    expect(screen.queryByText(/Changed in another tab/)).toBeNull();
+    expect((screen.getByLabelText("Board name") as HTMLInputElement).value).toBe("Remote title");
+    otherTab.close();
+  });
+
+  it("does not keep this tab's deleted board open when the other tab saves without it", async () => {
+    const alpha = createBoard("Alpha");
+    const beta = createBoard("Beta");
+    const initial: Workspace = { boards: [alpha, beta], active: alpha.id };
+    const otherTab = new FakeBroadcastChannel(workspaceSyncChannel);
+    render(<App initial={initial} />);
+
+    // The other tab's workspace no longer contains the board this tab has
+    // open (Alpha); its active board is Beta.
+    remoteSave(otherTab, beta);
+
+    await waitFor(() =>
+      expect((screen.getByLabelText("Board name") as HTMLInputElement).value).toBe("Remote title"),
+    );
+    // Adopting must not retain Alpha's id as active: the autosave of the
+    // adopted workspace points at Beta, the remote active board.
+    await waitFor(() => {
+      const stored = JSON.parse(localStorage.getItem(storageKey)!);
+      expect(stored.active).toBe(beta.id);
+      expect(stored.boards.map((b: Board) => b.id)).toEqual([beta.id]);
+    });
+    otherTab.close();
+  });
+
+  it("ignores a save notification it cannot read, keeping its own boards", async () => {
+    const initial = seed();
+    const otherTab = new FakeBroadcastChannel(workspaceSyncChannel);
+    render(<App initial={initial} />);
+
+    // Writes still land, but reads fail: reconciling the notification
+    // must abort instead of adopting an empty workspace.
+    vi.stubGlobal("localStorage", {
+      getItem: () => { throw new Error("blocked"); },
+      setItem: localStorage.setItem.bind(localStorage),
+      removeItem: localStorage.removeItem.bind(localStorage),
+    });
+    remoteSave(otherTab, initial.boards[0]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+
+    expect(screen.queryByText("From other tab")).toBeNull();
+    expect(screen.queryByText(/Updated in another tab/)).toBeNull();
+    expect((screen.getByLabelText("Board name") as HTMLInputElement).value).toBe(
+      initial.boards[0].name,
+    );
+    otherTab.close();
   });
 });
 
