@@ -41,7 +41,19 @@ describe("snapDragPosition", () => {
     expect(result).toMatchObject({ dx: 300, dy: 200, gridSnapped: { x: false, y: false } });
     expect(result.guides).toEqual([
       { axis: "x", kind: "left", position: 300, from: 200, to: 300, sourceId: "b", id: "b" },
-      { axis: "y", kind: "top", position: 200, from: 296, to: 400, sourceId: "b", id: "b" },
+      { axis: "y", kind: "top", position: 200, from: 300, to: 400, sourceId: "b", id: "b" },
+    ]);
+  });
+
+  it("spans guides from the final snapped box on the cross axis", () => {
+    const a = item("a", 0, 0), b = item("b", 300, 200);
+    // x snaps to b's left edge; y is 7px from every guide target so it falls
+    // back to the grid (193 -> 192). The x-guide span must use the snapped
+    // y (192), not the proposed y (193).
+    const result = snapDragPosition([a, b], ["a"], 296, 193);
+    expect(result).toMatchObject({ dx: 300, dy: 192 });
+    expect(result.guides).toEqual([
+      { axis: "x", kind: "left", position: 300, from: 192, to: 300, sourceId: "b", id: "b" },
     ]);
   });
 

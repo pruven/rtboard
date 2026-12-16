@@ -258,6 +258,12 @@ describe("snap-to-grid and alignment guides", () => {
     ];
     return initial;
   };
+  const toggleViaPalette = (query: string) => {
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = screen.getByLabelText("Search commands");
+    fireEvent.change(input, { target: { value: query } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
 
   it("snaps a dragged item to the dot grid by default", () => {
     const initial = seed();
@@ -287,13 +293,61 @@ describe("snap-to-grid and alignment guides", () => {
     expect([lines[0].getAttribute("x1"), lines[0].getAttribute("x2"),
       lines[0].getAttribute("y1"), lines[0].getAttribute("y2")]).toEqual(["300", "300", "200", "300"]);
     expect([lines[1].getAttribute("x1"), lines[1].getAttribute("x2"),
-      lines[1].getAttribute("y1"), lines[1].getAttribute("y2")]).toEqual(["296", "400", "200", "200"]);
+      lines[1].getAttribute("y1"), lines[1].getAttribute("y2")]).toEqual(["300", "400", "200", "200"]);
     fireEvent.pointerUp(canvas, { clientX: 346, clientY: 250, pointerId: 1 });
     expect(container.querySelector(".snap-guides")).toBeNull();
   });
 
-  it("drags freely when snap-to-grid was persisted off", () => {
-    localStorage.setItem("rtboard.snap-grid", "off");
+  it("Shift-dragging two items keeps the locked axis fixed while the other snaps to a target", () => {
+    const initial = seed();
+    initial.boards[0].items = [
+      { id: "a", kind: "shape", x: 0, y: 0, w: 100, h: 100, text: "A" },
+      { id: "b", kind: "shape", x: 200, y: 0, w: 100, h: 100, text: "B" },
+      { id: "c", kind: "shape", x: 600, y: 50, w: 100, h: 100, text: "C" },
+    ];
+    const { container } = render(<App initial={initial} />);
+    const canvas = container.querySelector(".canvas")!;
+    const a = container.querySelector<HTMLElement>('[data-item-id="a"]')!;
+    const b = container.querySelector<HTMLElement>('[data-item-id="b"]')!;
+    fireEvent.pointerDown(a, { button: 0, clientX: 50, clientY: 50, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 50, clientY: 50, pointerId: 1 });
+    fireEvent.pointerDown(b, { button: 0, clientX: 250, clientY: 50, shiftKey: true, pointerId: 2 });
+    fireEvent.pointerUp(canvas, { clientX: 250, clientY: 50, pointerId: 2 });
+    expect(container.querySelectorAll(".board-item.selected")).toHaveLength(2);
+    fireEvent.pointerDown(screen.getByLabelText("Drag selected elements"), { button: 0, clientX: 150, clientY: 50, pointerId: 3 });
+    // dx=296, dy=140: |dx| wins so the axis locks to x and dy is zeroed. The
+    // proposed group right edge (596) snaps to c's left edge (600); the tops
+    // must stay at 0 even though the pointer travelled diagonally.
+    fireEvent.pointerMove(canvas, { clientX: 446, clientY: 190, shiftKey: true, pointerId: 3 });
+    expect([a.style.left, a.style.top]).toEqual(["300px", "0px"]);
+    expect([b.style.left, b.style.top]).toEqual(["500px", "0px"]);
+    const lines = container.querySelectorAll(".snap-guides line");
+    expect(lines).toHaveLength(1);
+    expect([lines[0].getAttribute("x1"), lines[0].getAttribute("x2"),
+      lines[0].getAttribute("y1"), lines[0].getAttribute("y2")]).toEqual(["600", "600", "0", "150"]);
+    fireEvent.pointerUp(canvas, { clientX: 446, clientY: 190, pointerId: 3 });
+  });
+
+  it("records history when snapping moves an item on a sub-threshold pointer drag", () => {
+    const initial = seed();
+    initial.boards[0].items = [{ id: "node", kind: "shape", x: 10, y: 0, w: 100, h: 100, text: "Node" }];
+    const { container } = render(<App initial={initial} />);
+    const canvas = container.querySelector(".canvas")!;
+    const node = container.querySelector<HTMLElement>('[data-item-id="node"]')!;
+    fireEvent.pointerDown(node, { button: 0, clientX: 60, clientY: 50, pointerId: 1 });
+    // Only 2px of raw pointer travel, but the proposed x (12) snaps to the grid at 24.
+    fireEvent.pointerMove(canvas, { clientX: 62, clientY: 50, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 62, clientY: 50, pointerId: 1 });
+    expect(node.style.left).toBe("24px");
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(node.style.left).toBe("10px");
+  });
+
+  it("drags freely after snap-to-grid is toggled off in the palette and persisted", () => {
+    const first = render(<App initial={seed()} />);
+    toggleViaPalette("snap to grid");
+    expect(localStorage.getItem("rtboard.snap-grid")).toBe("off");
+    first.unmount();
     const initial = seed();
     initial.boards[0].items = [{ id: "node", kind: "shape", x: 0, y: 0, w: 100, h: 100, text: "Node" }];
     const { container } = render(<App initial={initial} />);
@@ -306,8 +360,11 @@ describe("snap-to-grid and alignment guides", () => {
     expect(node.style.top).toBe("45px");
   });
 
-  it("falls back to the grid without guides when alignment guides are off", () => {
-    localStorage.setItem("rtboard.snap-guides", "off");
+  it("falls back to the grid without guides after alignment guides are toggled off in the palette", () => {
+    const first = render(<App initial={seed()} />);
+    toggleViaPalette("alignment guides");
+    expect(localStorage.getItem("rtboard.snap-guides")).toBe("off");
+    first.unmount();
     const { container } = render(<App initial={twoItems()} />);
     const canvas = container.querySelector(".canvas")!;
     const a = container.querySelector<HTMLElement>('[data-item-id="a"]')!;

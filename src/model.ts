@@ -554,8 +554,8 @@ export interface SnapGuide {
   kind: SnapGuideKind;
   // World coordinate of the guide line.
   position: number;
-  // Span of the line along the other axis: the union of the proposed dragged
-  // box and the target item, with no padding.
+  // Span of the line along the other axis: the union of the final snapped
+  // dragged box and the target item, with no padding.
   from: number;
   to: number;
   sourceId: string;
@@ -610,6 +610,11 @@ export function snapDragPosition(
   const candidates = [...items].reverse()
     .filter((i) => !draggedIds.has(i.id) && !(i.kind === "drawing" && i.arrow));
 
+  // Guide spans are only computed after both axes have resolved, from the
+  // final snapped box, so a cross-axis snap cannot leave a guide short of
+  // (or past) the dragged box.
+  const pendingGuides: { axis: "x" | "y"; kind: SnapGuideKind; position: number; item: Item }[] = [];
+
   const snapAxis = (axis: "x" | "y") => {
     if (axis === "x" ? options.snapX === false : options.snapY === false) return;
     if (guidesEnabled) {
@@ -624,7 +629,7 @@ export function snapDragPosition(
             { kind: "middle", value: proposed.y + proposed.h / 2 },
             { kind: "bottom", value: proposed.y + proposed.h },
           ];
-      let best: { adjustment: number; distance: number; guide: SnapGuide } | undefined;
+      let best: { adjustment: number; distance: number; kind: SnapGuideKind; position: number; item: Item } | undefined;
       for (const anchor of anchors) {
         for (const item of candidates) {
           const targets: { kind: SnapGuideKind; value: number }[] = axis === "x"
@@ -643,24 +648,12 @@ export function snapDragPosition(
               distance = Math.abs(adjustment);
             // Strict < keeps the first (topmost) candidate on ties.
             if (distance <= threshold && (!best || distance < best.distance)) {
-              const from = axis === "x"
-                ? Math.min(proposed.y, item.y)
-                : Math.min(proposed.x, item.x);
-              const to = axis === "x"
-                ? Math.max(proposed.y + proposed.h, item.y + item.h)
-                : Math.max(proposed.x + proposed.w, item.x + item.w);
               best = {
                 adjustment,
                 distance,
-                guide: {
-                  axis,
-                  kind: target.kind,
-                  position: target.value,
-                  from,
-                  to,
-                  sourceId: item.id,
-                  id: item.id,
-                },
+                kind: target.kind,
+                position: target.value,
+                item,
               };
             }
           }
@@ -669,7 +662,7 @@ export function snapDragPosition(
       if (best) {
         if (axis === "x") result.dx += best.adjustment;
         else result.dy += best.adjustment;
-        result.guides.push(best.guide);
+        pendingGuides.push({ axis, kind: best.kind, position: best.position, item: best.item });
         return;
       }
     }
@@ -684,6 +677,25 @@ export function snapDragPosition(
 
   snapAxis("x");
   snapAxis("y");
+  const snappedBox = {
+    x: box.x + result.dx,
+    y: box.y + result.dy,
+    w: box.w,
+    h: box.h,
+  };
+  result.guides = pendingGuides.map(({ axis, kind, position, item }) => ({
+    axis,
+    kind,
+    position,
+    from: axis === "x"
+      ? Math.min(snappedBox.y, item.y)
+      : Math.min(snappedBox.x, item.x),
+    to: axis === "x"
+      ? Math.max(snappedBox.y + snappedBox.h, item.y + item.h)
+      : Math.max(snappedBox.x + snappedBox.w, item.x + item.w),
+    sourceId: item.id,
+    id: item.id,
+  }));
   return result;
 }
 

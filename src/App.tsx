@@ -1562,6 +1562,10 @@ export default function App({ initial }: { initial?: Workspace }) {
       dx = snapped.dx;
       dy = snapped.dy;
       g.guides = snapped.guides;
+      // Snapping can move the item further than the raw pointer travelled;
+      // record the snapped endpoint so `up` counts the gesture as moved and
+      // the change enters history even below the raw-pointer threshold.
+      g.last = { x: g.start.x + dx, y: g.start.y + dy };
       change(
         {
           ...g.before,
@@ -3185,9 +3189,9 @@ export default function App({ initial }: { initial?: Workspace }) {
                 )}
               </div>
             ))}
-            {preview?.kind === "drag" && preview.guides?.length && (
+            {preview?.kind === "drag" && (preview.guides?.length ?? 0) > 0 && (
               <svg className="connections snap-guides" aria-hidden="true">
-                {preview.guides.map((guide) =>
+                {(preview.guides ?? []).map((guide) =>
                   guide.axis === "x" ? (
                     <line
                       key={`${guide.axis}-${guide.kind}-${guide.sourceId}-${guide.position}`}
