@@ -134,7 +134,7 @@ describe("Select and Hand modes", () => {
     fireEvent.pointerDown(node, { button: 0, clientX: 150, clientY: 120, pointerId: 3 });
     fireEvent.pointerMove(canvas, { clientX: 170, clientY: 120, pointerId: 3 });
     fireEvent.pointerUp(canvas, { clientX: 170, clientY: 120, pointerId: 3 });
-    expect(node.style.left).toBe("20px");
+    expect(node.style.left).toBe("24px");
   });
 
   it.each(["Select", "Draw", "Connector", "Text", "Shapes"])("temporarily pans with the middle mouse button and restores %s", (tool) => {
@@ -207,8 +207,8 @@ describe("dragging selected elements", () => {
     fireEvent.pointerDown(screen.getByLabelText("Drag Media"), { button: 0, clientX: 50, clientY: 60, pointerId: 1 });
     fireEvent.pointerMove(canvas, { clientX: 100, clientY: 100, pointerId: 1 });
     fireEvent.pointerUp(canvas, { clientX: 100, clientY: 100, pointerId: 1 });
-    expect(item.style.left).toBe("70px");
-    expect(item.style.top).toBe("70px");
+    expect(item.style.left).toBe("72px");
+    expect(item.style.top).toBe("72px");
     fireEvent.click(screen.getByRole("button", { name: "Interact with media" }));
     expect(container.querySelector(".media-drag-surface")).toBeNull();
     if (kind === "link") expect(item.querySelector("iframe")!.style.pointerEvents).toBe("auto");
@@ -216,12 +216,12 @@ describe("dragging selected elements", () => {
     fireEvent.pointerDown(item.querySelector(".drag-edge.right")!, { button: 0, clientX: 370, clientY: 100, pointerId: 2 });
     fireEvent.pointerMove(canvas, { clientX: 390, clientY: 110, pointerId: 2 });
     fireEvent.pointerUp(canvas, { clientX: 390, clientY: 110, pointerId: 2 });
-    expect(item.style.left).toBe("90px");
-    expect(item.style.top).toBe("80px");
+    expect(item.style.left).toBe("96px");
+    expect(item.style.top).toBe("72px");
     expect(container.querySelector(".media-drag-surface")).toBeTruthy();
     fireEvent.keyDown(window, { key: "z", ctrlKey: true });
-    expect(item.style.left).toBe("70px");
-    expect(item.style.top).toBe("70px");
+    expect(item.style.left).toBe("72px");
+    expect(item.style.top).toBe("72px");
   });
 
   it("drags a multiselection from its empty space and preserves middle-button panning", () => {
@@ -238,14 +238,143 @@ describe("dragging selected elements", () => {
     fireEvent.pointerUp(canvas, { clientX: 240, clientY: 80, pointerId: 1 });
     const a = container.querySelector<HTMLElement>('[data-item-id="a"]')!;
     const b = container.querySelector<HTMLElement>('[data-item-id="b"]')!;
-    expect([a.style.left, b.style.left]).toEqual(["40px", "340px"]);
-    expect([a.style.top, b.style.top]).toEqual(["30px", "30px"]);
+    expect([a.style.left, b.style.left]).toEqual(["48px", "348px"]);
+    expect([a.style.top, b.style.top]).toEqual(["24px", "24px"]);
     fireEvent.pointerDown(screen.getByLabelText("Drag selected elements"), { button: 1, clientX: 240, clientY: 80, pointerId: 2 });
     fireEvent.pointerMove(canvas, { clientX: 280, clientY: 110, pointerId: 2 });
     fireEvent.pointerUp(canvas, { button: 1, clientX: 280, clientY: 110, pointerId: 2 });
-    expect([a.style.left, b.style.left]).toEqual(["40px", "340px"]);
+    expect([a.style.left, b.style.left]).toEqual(["48px", "348px"]);
     expect(container.querySelector<HTMLElement>(".world")!.style.transform).toBe("translate(40px,30px) scale(1)");
     expect(container.querySelectorAll(".board-item.selected")).toHaveLength(2);
+  });
+});
+
+describe("snap-to-grid and alignment guides", () => {
+  const twoItems = () => {
+    const initial = seed();
+    initial.boards[0].items = [
+      { id: "a", kind: "shape", x: 0, y: 0, w: 100, h: 100, text: "A" },
+      { id: "b", kind: "shape", x: 300, y: 200, w: 100, h: 100, text: "B" },
+    ];
+    return initial;
+  };
+  const toggleViaPalette = (query: string) => {
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = screen.getByLabelText("Search commands");
+    fireEvent.change(input, { target: { value: query } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+
+  it("snaps a dragged item to the dot grid by default", () => {
+    const initial = seed();
+    initial.boards[0].items = [{ id: "node", kind: "shape", x: 0, y: 0, w: 100, h: 100, text: "Node" }];
+    const { container } = render(<App initial={initial} />);
+    const canvas = container.querySelector(".canvas")!;
+    const node = container.querySelector<HTMLElement>('[data-item-id="node"]')!;
+    fireEvent.pointerDown(node, { button: 0, clientX: 50, clientY: 50, pointerId: 1 });
+    // Proposed 40,45 quantizes to the 24-unit grid.
+    fireEvent.pointerMove(canvas, { clientX: 90, clientY: 95, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 90, clientY: 95, pointerId: 1 });
+    expect(node.style.left).toBe("48px");
+    expect(node.style.top).toBe("48px");
+  });
+
+  it("snaps to edges of other items and shows alignment guides while dragging", () => {
+    const { container } = render(<App initial={twoItems()} />);
+    const canvas = container.querySelector(".canvas")!;
+    const a = container.querySelector<HTMLElement>('[data-item-id="a"]')!;
+    fireEvent.pointerDown(a, { button: 0, clientX: 50, clientY: 50, pointerId: 1 });
+    // Proposed 296,200 is 4px from b's left edge and level with b's top edge.
+    fireEvent.pointerMove(canvas, { clientX: 346, clientY: 250, pointerId: 1 });
+    expect(a.style.left).toBe("300px");
+    expect(a.style.top).toBe("200px");
+    const lines = container.querySelectorAll(".snap-guides line");
+    expect(lines).toHaveLength(2);
+    expect([lines[0].getAttribute("x1"), lines[0].getAttribute("x2"),
+      lines[0].getAttribute("y1"), lines[0].getAttribute("y2")]).toEqual(["300", "300", "200", "300"]);
+    expect([lines[1].getAttribute("x1"), lines[1].getAttribute("x2"),
+      lines[1].getAttribute("y1"), lines[1].getAttribute("y2")]).toEqual(["300", "400", "200", "200"]);
+    fireEvent.pointerUp(canvas, { clientX: 346, clientY: 250, pointerId: 1 });
+    expect(container.querySelector(".snap-guides")).toBeNull();
+  });
+
+  it("Shift-dragging two items keeps the locked axis fixed while the other snaps to a target", () => {
+    const initial = seed();
+    initial.boards[0].items = [
+      { id: "a", kind: "shape", x: 0, y: 0, w: 100, h: 100, text: "A" },
+      { id: "b", kind: "shape", x: 200, y: 0, w: 100, h: 100, text: "B" },
+      { id: "c", kind: "shape", x: 600, y: 50, w: 100, h: 100, text: "C" },
+    ];
+    const { container } = render(<App initial={initial} />);
+    const canvas = container.querySelector(".canvas")!;
+    const a = container.querySelector<HTMLElement>('[data-item-id="a"]')!;
+    const b = container.querySelector<HTMLElement>('[data-item-id="b"]')!;
+    fireEvent.pointerDown(a, { button: 0, clientX: 50, clientY: 50, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 50, clientY: 50, pointerId: 1 });
+    fireEvent.pointerDown(b, { button: 0, clientX: 250, clientY: 50, shiftKey: true, pointerId: 2 });
+    fireEvent.pointerUp(canvas, { clientX: 250, clientY: 50, pointerId: 2 });
+    expect(container.querySelectorAll(".board-item.selected")).toHaveLength(2);
+    fireEvent.pointerDown(screen.getByLabelText("Drag selected elements"), { button: 0, clientX: 150, clientY: 50, pointerId: 3 });
+    // dx=296, dy=140: |dx| wins so the axis locks to x and dy is zeroed. The
+    // proposed group right edge (596) snaps to c's left edge (600); the tops
+    // must stay at 0 even though the pointer travelled diagonally.
+    fireEvent.pointerMove(canvas, { clientX: 446, clientY: 190, shiftKey: true, pointerId: 3 });
+    expect([a.style.left, a.style.top]).toEqual(["300px", "0px"]);
+    expect([b.style.left, b.style.top]).toEqual(["500px", "0px"]);
+    const lines = container.querySelectorAll(".snap-guides line");
+    expect(lines).toHaveLength(1);
+    expect([lines[0].getAttribute("x1"), lines[0].getAttribute("x2"),
+      lines[0].getAttribute("y1"), lines[0].getAttribute("y2")]).toEqual(["600", "600", "0", "150"]);
+    fireEvent.pointerUp(canvas, { clientX: 446, clientY: 190, pointerId: 3 });
+  });
+
+  it("records history when snapping moves an item on a sub-threshold pointer drag", () => {
+    const initial = seed();
+    initial.boards[0].items = [{ id: "node", kind: "shape", x: 10, y: 0, w: 100, h: 100, text: "Node" }];
+    const { container } = render(<App initial={initial} />);
+    const canvas = container.querySelector(".canvas")!;
+    const node = container.querySelector<HTMLElement>('[data-item-id="node"]')!;
+    fireEvent.pointerDown(node, { button: 0, clientX: 60, clientY: 50, pointerId: 1 });
+    // Only 2px of raw pointer travel, but the proposed x (12) snaps to the grid at 24.
+    fireEvent.pointerMove(canvas, { clientX: 62, clientY: 50, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 62, clientY: 50, pointerId: 1 });
+    expect(node.style.left).toBe("24px");
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(node.style.left).toBe("10px");
+  });
+
+  it("drags freely after snap-to-grid is toggled off in the palette and persisted", () => {
+    const first = render(<App initial={seed()} />);
+    toggleViaPalette("snap to grid");
+    expect(localStorage.getItem("rtboard.snap-grid")).toBe("off");
+    first.unmount();
+    const initial = seed();
+    initial.boards[0].items = [{ id: "node", kind: "shape", x: 0, y: 0, w: 100, h: 100, text: "Node" }];
+    const { container } = render(<App initial={initial} />);
+    const canvas = container.querySelector(".canvas")!;
+    const node = container.querySelector<HTMLElement>('[data-item-id="node"]')!;
+    fireEvent.pointerDown(node, { button: 0, clientX: 50, clientY: 50, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 90, clientY: 95, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 90, clientY: 95, pointerId: 1 });
+    expect(node.style.left).toBe("40px");
+    expect(node.style.top).toBe("45px");
+  });
+
+  it("falls back to the grid without guides after alignment guides are toggled off in the palette", () => {
+    const first = render(<App initial={seed()} />);
+    toggleViaPalette("alignment guides");
+    expect(localStorage.getItem("rtboard.snap-guides")).toBe("off");
+    first.unmount();
+    const { container } = render(<App initial={twoItems()} />);
+    const canvas = container.querySelector(".canvas")!;
+    const a = container.querySelector<HTMLElement>('[data-item-id="a"]')!;
+    fireEvent.pointerDown(a, { button: 0, clientX: 50, clientY: 50, pointerId: 1 });
+    fireEvent.pointerMove(canvas, { clientX: 346, clientY: 250, pointerId: 1 });
+    expect(container.querySelector(".snap-guides")).toBeNull();
+    // Proposed 296,200 quantizes to 288,192 without guide precedence.
+    expect(a.style.left).toBe("288px");
+    expect(a.style.top).toBe("192px");
+    fireEvent.pointerUp(canvas, { clientX: 346, clientY: 250, pointerId: 1 });
   });
 });
 
@@ -375,11 +504,11 @@ describe("canvas workflow", () => {
     // The free endpoint remains at x=50 while the bound endpoint moves 300→400.
     expect(Number.parseFloat(line().style.left)).toBe(beforeX);
     expect(path()).not.toBe(beforePath);
-    expect(path()).toContain(endpoint === "start" ? "M 355 5" : "L 355 5");
+    expect(path()).toContain(endpoint === "start" ? "M 363 5" : "L 363 5");
     fireEvent.keyDown(window, { key: "z", ctrlKey: true });
     expect(path()).toBe(beforePath);
     fireEvent.keyDown(window, { key: "z", ctrlKey: true, shiftKey: true });
-    expect(path()).toContain(endpoint === "start" ? "M 355 5" : "L 355 5");
+    expect(path()).toContain(endpoint === "start" ? "M 363 5" : "L 363 5");
   });
 
   it("can bind an existing free connector endpoint and then follows its target", () => {
@@ -399,7 +528,7 @@ describe("canvas workflow", () => {
     fireEvent.pointerDown(container.querySelector('[data-item-id="node"]')!, { button: 0, clientX: 350, clientY: 250, pointerId: 3 });
     fireEvent.pointerMove(canvas, { clientX: 450, clientY: 250, pointerId: 3 });
     fireEvent.pointerUp(canvas, { clientX: 450, clientY: 250, pointerId: 3 });
-    expect(container.querySelector(".item-drawing path")!.getAttribute("data-geometry")).toBe("M 5 5 L 355 5");
+    expect(container.querySelector(".item-drawing path")!.getAttribute("data-geometry")).toBe("M 5 12.019607843137265 L 363 5");
   });
 
   it.each(["Straight", "Curved", "Elbow"])("supports all arrowhead modes on %s connectors and their previews", (route) => {
@@ -486,7 +615,7 @@ describe("canvas workflow", () => {
     fireEvent.pointerDown(container.querySelector('[data-item-id="a"]')!, { button: 0, clientX: 50, clientY: 50, pointerId: 3 });
     fireEvent.pointerMove(canvas, { clientX: 90, clientY: 50, pointerId: 3 });
     fireEvent.pointerUp(canvas, { clientX: 90, clientY: 50, pointerId: 3 });
-    expect(path().getAttribute("data-geometry")).toBe("M 140 50 C 370 50 370 250 600 250");
+    expect(path().getAttribute("data-geometry")).toBe("M 148 50 C 374 50 374 250 600 250");
   });
 
   it("keeps standalone arrows routed and supports cancelling a connector gesture", () => {
@@ -545,10 +674,10 @@ describe("canvas workflow", () => {
     fireEvent.pointerUp(canvas, { clientX: 60, clientY: 40, pointerId: 1 });
     expect(
       container.querySelector<HTMLElement>("[data-item-id=a]")!.style.left,
-    ).toBe("40px");
+    ).toBe("48px");
     expect(
       container.querySelector<HTMLElement>("[data-item-id=b]")!.style.left,
-    ).toBe("340px");
+    ).toBe("348px");
     fireEvent.keyDown(window, { key: "c" });
     fireEvent.pointerDown(container.querySelector("[data-item-id=a]")!, {
       button: 0,
@@ -817,8 +946,8 @@ describe("sketch canvas interactions", () => {
     fireEvent.pointerDown(node, { button: 0, clientX: 50, clientY: 50, pointerId: 1 });
     fireEvent.pointerMove(canvas, { clientX: axis === "x" ? 90 : 80, clientY: axis === "x" ? 80 : 90, shiftKey: true, pointerId: 1 });
     fireEvent.pointerMove(canvas, { clientX: axis === "x" ? 100 : 180, clientY: axis === "x" ? 180 : 100, shiftKey: true, pointerId: 1 });
-    expect(node.style.left).toBe(axis === "x" ? "70px" : "20px");
-    expect(node.style.top).toBe(axis === "x" ? "20px" : "70px");
+    expect(node.style.left).toBe(axis === "x" ? "72px" : "20px");
+    expect(node.style.top).toBe(axis === "x" ? "20px" : "72px");
     fireEvent.pointerUp(canvas, { clientX: 100, clientY: 180, pointerId: 1 });
   });
 
@@ -832,7 +961,7 @@ describe("sketch canvas interactions", () => {
     fireEvent.pointerMove(canvas, { clientX: 180, clientY: 80, shiftKey: true, pointerId: 1 });
     fireEvent.pointerUp(canvas, { clientX: 180, clientY: 80, pointerId: 1 });
     const copy = container.querySelector<HTMLElement>('.board-item:not([data-item-id="node"])')!;
-    expect(copy.style.left).toBe("150px");
+    expect(copy.style.left).toBe("144px");
     expect(copy.style.top).toBe("20px");
     expect(node.style.left).toBe("20px");
     fireEvent.keyDown(window, { key: "z", ctrlKey: true });
@@ -1056,8 +1185,8 @@ it("moves a frame with contained content and undoes the entire move", () => {
   fireEvent.pointerDown(frame.querySelector(".frame-label")!, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
   fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
   fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 100, clientY: 50 });
-  expect(frame.style.left).toBe("100px");
-  expect(inside.style.left).toBe("150px");
+  expect(frame.style.left).toBe("96px");
+  expect(inside.style.left).toBe("146px");
   expect(outside.style.left).toBe("1100px");
   fireEvent.keyDown(window, { key: "z", ctrlKey: true });
   expect(frame.style.left).toBe("0px");
