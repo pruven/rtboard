@@ -534,6 +534,159 @@ export function snapConnection(items: Item[], p: Point, radius: number, exclude?
   return closest;
 }
 
+// Dot-grid spacing in world units (the canvas background uses the same value).
+export const GRID_SIZE = 24;
+// Guide attraction distance in screen pixels; callers convert it to world
+// units for the current zoom before passing it to snapDragPosition.
+export const SNAP_THRESHOLD = 6;
+
+export function snapToGrid(value: number, gridSize: number = GRID_SIZE) {
+  if (!Number.isFinite(value) || !Number.isFinite(gridSize) || gridSize <= 0) return value;
+  const snapped = Math.round(value / gridSize) * gridSize;
+  return snapped === 0 ? 0 : snapped;
+}
+
+export type SnapGuideKind = "left" | "center" | "right" | "top" | "middle" | "bottom";
+
+export interface SnapGuide {
+  axis: "x" | "y";
+  // The feature on the target item the dragged box aligned to.
+  kind: SnapGuideKind;
+  // World coordinate of the guide line.
+  position: number;
+  // Span of the line along the other axis: the union of the proposed dragged
+  // box and the target item, with no padding.
+  from: number;
+  to: number;
+  sourceId: string;
+  id: string;
+}
+
+export interface SnapDragOptions {
+  // World units. Defaults to SNAP_THRESHOLD.
+  threshold?: number;
+  gridSize?: number;
+  grid?: boolean;
+  guides?: boolean;
+  snapX?: boolean;
+  snapY?: boolean;
+}
+
+export interface DragSnapResult {
+  dx: number;
+  dy: number;
+  guides: SnapGuide[];
+  gridSnapped: { x: boolean; y: boolean };
+}
+
+// Adjust a proposed drag delta so the dragged items' bounding box snaps to
+// the edges/centers of other items (smart guides) or, failing that, to the
+// dot grid. Guide snapping wins over grid snapping on each axis.
+export function snapDragPosition(
+  items: Item[],
+  ids: string[],
+  dx: number,
+  dy: number,
+  options: SnapDragOptions = {},
+): DragSnapResult {
+  const result: DragSnapResult = {
+    dx: Number.isFinite(dx) ? dx : 0,
+    dy: Number.isFinite(dy) ? dy : 0,
+    guides: [],
+    gridSnapped: { x: false, y: false },
+  };
+  const dragged = items.filter((i) => ids.includes(i.id));
+  if (!dragged.length) return result;
+  const rawThreshold = options.threshold ?? SNAP_THRESHOLD;
+  const threshold = Number.isFinite(rawThreshold) ? Math.max(0, rawThreshold) : SNAP_THRESHOLD;
+  const gridSize = options.gridSize ?? GRID_SIZE;
+  const gridEnabled = options.grid !== false && Number.isFinite(gridSize) && gridSize > 0;
+  const guidesEnabled = options.guides !== false;
+  const box = bounds(dragged);
+  const proposed = { x: box.x + result.dx, y: box.y + result.dy, w: box.w, h: box.h };
+  const draggedIds = new Set(ids);
+  // Same candidate rules as snapConnection: topmost first, dragged items and
+  // arrow drawings are not snap targets.
+  const candidates = [...items].reverse()
+    .filter((i) => !draggedIds.has(i.id) && !(i.kind === "drawing" && i.arrow));
+
+  const snapAxis = (axis: "x" | "y") => {
+    if (axis === "x" ? options.snapX === false : options.snapY === false) return;
+    if (guidesEnabled) {
+      const anchors: { kind: SnapGuideKind; value: number }[] = axis === "x"
+        ? [
+            { kind: "left", value: proposed.x },
+            { kind: "center", value: proposed.x + proposed.w / 2 },
+            { kind: "right", value: proposed.x + proposed.w },
+          ]
+        : [
+            { kind: "top", value: proposed.y },
+            { kind: "middle", value: proposed.y + proposed.h / 2 },
+            { kind: "bottom", value: proposed.y + proposed.h },
+          ];
+      let best: { adjustment: number; distance: number; guide: SnapGuide } | undefined;
+      for (const anchor of anchors) {
+        for (const item of candidates) {
+          const targets: { kind: SnapGuideKind; value: number }[] = axis === "x"
+            ? [
+                { kind: "left", value: item.x },
+                { kind: "center", value: item.x + item.w / 2 },
+                { kind: "right", value: item.x + item.w },
+              ]
+            : [
+                { kind: "top", value: item.y },
+                { kind: "middle", value: item.y + item.h / 2 },
+                { kind: "bottom", value: item.y + item.h },
+              ];
+          for (const target of targets) {
+            const adjustment = target.value - anchor.value,
+              distance = Math.abs(adjustment);
+            // Strict < keeps the first (topmost) candidate on ties.
+            if (distance <= threshold && (!best || distance < best.distance)) {
+              const from = axis === "x"
+                ? Math.min(proposed.y, item.y)
+                : Math.min(proposed.x, item.x);
+              const to = axis === "x"
+                ? Math.max(proposed.y + proposed.h, item.y + item.h)
+                : Math.max(proposed.x + proposed.w, item.x + item.w);
+              best = {
+                adjustment,
+                distance,
+                guide: {
+                  axis,
+                  kind: target.kind,
+                  position: target.value,
+                  from,
+                  to,
+                  sourceId: item.id,
+                  id: item.id,
+                },
+              };
+            }
+          }
+        }
+      }
+      if (best) {
+        if (axis === "x") result.dx += best.adjustment;
+        else result.dy += best.adjustment;
+        result.guides.push(best.guide);
+        return;
+      }
+    }
+    if (gridEnabled) {
+      const origin = axis === "x" ? proposed.x : proposed.y;
+      const adjustment = snapToGrid(origin, gridSize) - origin;
+      if (axis === "x") result.dx += adjustment;
+      else result.dy += adjustment;
+      result.gridSnapped[axis] = true;
+    }
+  };
+
+  snapAxis("x");
+  snapAxis("y");
+  return result;
+}
+
 export function arrowEndpoints(i: Item) {
   const first = i.points?.[0] || [0, 0], last = i.points?.at(-1) || first;
   return { a: { x: i.x + first[0], y: i.y + first[1] }, b: { x: i.x + last[0], y: i.y + last[1] } };

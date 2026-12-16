@@ -89,6 +89,10 @@ import {
   connectorArrowheads,
   connectorMarkers,
   snapConnection,
+  GRID_SIZE,
+  SNAP_THRESHOLD,
+  snapDragPosition,
+  type SnapGuide,
   arrowEndpoints,
   positionArrow,
   drawingConnectorPath,
@@ -144,6 +148,7 @@ type Gesture = {
   undoBefore?: Board;
   duplicate?: boolean;
   axis?: "x" | "y";
+  guides?: SnapGuide[];
 };
 // Boards compare in normalized form, without `updated`: re-reading a board
 // stamps it with the read time and fills in item defaults, so identical
@@ -204,6 +209,20 @@ export default function App({ initial }: { initial?: Workspace }) {
     [showGrid, setShowGrid] = useState(() => {
       try {
         return localStorage.getItem("rtboard.grid") !== "off";
+      } catch {
+        return true;
+      }
+    }),
+    [snapGrid, setSnapGrid] = useState(() => {
+      try {
+        return localStorage.getItem("rtboard.snap-grid") !== "off";
+      } catch {
+        return true;
+      }
+    }),
+    [snapGuides, setSnapGuides] = useState(() => {
+      try {
+        return localStorage.getItem("rtboard.snap-guides") !== "off";
       } catch {
         return true;
       }
@@ -628,6 +647,20 @@ export default function App({ initial }: { initial?: Workspace }) {
       // The toggle still works when browser storage is unavailable.
     }
   }, [showGrid]);
+  useEffect(() => {
+    try {
+      localStorage.setItem("rtboard.snap-grid", snapGrid ? "on" : "off");
+    } catch {
+      // The toggle still works when browser storage is unavailable.
+    }
+  }, [snapGrid]);
+  useEffect(() => {
+    try {
+      localStorage.setItem("rtboard.snap-guides", snapGuides ? "on" : "off");
+    } catch {
+      // The toggle still works when browser storage is unavailable.
+    }
+  }, [snapGuides]);
   useEffect(() => {
     saveTheme(dark ? "dark" : "light");
     setStroke((current) =>
@@ -1519,6 +1552,16 @@ export default function App({ initial }: { initial?: Workspace }) {
         if (g.axis === "x") dy = 0;
         else if (g.axis === "y") dx = 0;
       } else g.axis = undefined;
+      const snapped = snapDragPosition(g.before.items, g.ids, dx, dy, {
+        threshold: SNAP_THRESHOLD / zoom,
+        grid: snapGrid,
+        guides: snapGuides,
+        snapX: g.axis !== "y",
+        snapY: g.axis !== "x",
+      });
+      dx = snapped.dx;
+      dy = snapped.dy;
+      g.guides = snapped.guides;
       change(
         {
           ...g.before,
@@ -2231,6 +2274,26 @@ export default function App({ initial }: { initial?: Workspace }) {
       run: () => setShowGrid((current) => !current),
     },
     {
+      id: "snap-to-grid",
+      title: "Snap to grid",
+      keywords: "snap grid magnet dots move drag align points",
+      hint: snapGrid ? "On" : "Off",
+      Icon: LayoutGrid,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => setSnapGrid((current) => !current),
+    },
+    {
+      id: "alignment-guides",
+      title: "Alignment guides",
+      keywords: "smart guides alignment align edges centers snap move drag",
+      hint: snapGuides ? "On" : "Off",
+      Icon: AlignCenterVertical,
+      disabled: gallery,
+      disabledReason: noBoard,
+      run: () => setSnapGuides((current) => !current),
+    },
+    {
       id: "fit-to-content",
       title: "Fit to content",
       shortcut: "⌘1",
@@ -2872,7 +2935,7 @@ export default function App({ initial }: { initial?: Workspace }) {
           }}
           style={{
             backgroundPosition: `${offset.x}px ${offset.y}px`,
-            backgroundSize: `${Math.max(14, 24 * zoom)}px ${Math.max(14, 24 * zoom)}px`,
+            backgroundSize: `${Math.max(14, GRID_SIZE * zoom)}px ${Math.max(14, GRID_SIZE * zoom)}px`,
           }}
         >
           <div
@@ -3122,6 +3185,31 @@ export default function App({ initial }: { initial?: Workspace }) {
                 )}
               </div>
             ))}
+            {preview?.kind === "drag" && preview.guides?.length && (
+              <svg className="connections snap-guides" aria-hidden="true">
+                {preview.guides.map((guide) =>
+                  guide.axis === "x" ? (
+                    <line
+                      key={`${guide.axis}-${guide.kind}-${guide.sourceId}-${guide.position}`}
+                      x1={guide.position}
+                      x2={guide.position}
+                      y1={guide.from}
+                      y2={guide.to}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ) : (
+                    <line
+                      key={`${guide.axis}-${guide.kind}-${guide.sourceId}-${guide.position}`}
+                      x1={guide.from}
+                      x2={guide.to}
+                      y1={guide.position}
+                      y2={guide.position}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ),
+                )}
+              </svg>
+            )}
             {preview && ["shape", "marquee"].includes(preview.kind) && (
               <div
                 className={
@@ -4066,6 +4154,7 @@ export default function App({ initial }: { initial?: Workspace }) {
                     ["Ellipse", "O / 4"],
                     ["Constrain shape / movement", "Shift + drag"],
                     ["Duplicate while dragging", "Alt + drag"],
+                    ["Snap to grid / alignment guides", "dragging · toggles via ⌘K"],
                     ["Connector", "C"],
                     ["Shapes", "S"],
                     ["Sticky note", "N"],
@@ -4097,7 +4186,9 @@ export default function App({ initial }: { initial?: Workspace }) {
                   Double-click empty canvas to add a sticky note.
                   Double-click a tool to keep it active. Double-click text to
                   edit. Drag on empty canvas to select multiple items.
-                  Shift-click to add to a selection.
+                  Shift-click to add to a selection. While dragging, items
+                  snap to the grid and to edges and centers of other items;
+                  the axis locked by Shift is not snapped.
                 </p>
               </>
             )}

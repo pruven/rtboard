@@ -508,6 +508,11 @@ button svg {
   outline: 2px solid var(--selection);
   outline-offset: 5px;
 }
+.snap-guides line {
+  stroke: var(--selection);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
 .connector-handles {
   z-index: 2;
 }
